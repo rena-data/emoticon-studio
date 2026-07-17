@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>이모티콘 스튜디오 — 스케치 한 장으로 이모티콘 완성</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <header class="hero">
+    <h1>🎨 이모티콘 스튜디오</h1>
+    <p>스케치 한 장 → 플랫폼 규격에 맞춘 이모티콘 세트를 개별 PNG로. <b>완전 무료</b></p>
+  </header>
+
+  <main>
+    <!-- STEP 1 -->
+    <section class="card" id="step1">
+      <h2><span class="num">1</span> 스케치 업로드 &amp; 플랫폼 선택</h2>
+
+      <div class="platforms" id="platforms">
+        <label class="platform" data-key="naver_ogq">
+          <input type="radio" name="platform" value="naver_ogq" checked />
+          <div class="pbody"><b>네이버 OGQ 스티커</b><span>24종 · 740×640</span></div>
+        </label>
+        <label class="platform" data-key="kakao_static">
+          <input type="radio" name="platform" value="kakao_static" />
+          <div class="pbody"><b>카카오톡 (멈춰있는)</b><span>32종 · 360×360</span></div>
+        </label>
+        <label class="platform" data-key="mini_static">
+          <input type="radio" name="platform" value="mini_static" />
+          <div class="pbody"><b>카카오 미니</b><span>42종 · 180×180</span></div>
+        </label>
+      </div>
+
+      <div class="dropzone" id="sketchZone">
+        <input type="file" id="sketchInput" accept="image/png,image/jpeg,image/webp" hidden />
+        <div class="dz-inner">
+          <img id="sketchPreview" alt="" hidden />
+          <p id="sketchHint">스케치 이미지를 끌어놓거나 클릭해서 선택하세요<br /><small>PNG · JPG · WEBP (최대 10MB)</small></p>
+        </div>
+      </div>
+
+      <button class="btn primary" id="analyzeBtn" disabled>분석 시작 →</button>
+      <p class="status" id="analyzeStatus"></p>
+    </section>
+
+    <!-- STEP 2 -->
+    <section class="card hidden" id="step2">
+      <h2><span class="num">2</span> 캐릭터 &amp; 프롬프트</h2>
+
+      <div class="specsheet" id="specSheet"></div>
+
+      <details class="charbox">
+        <summary>🧬 인식된 캐릭터 정보 (수정 후 프롬프트 재생성 가능)</summary>
+        <textarea id="charJson" spellcheck="false"></textarea>
+        <button class="btn" id="rebuildBtn">✏️ 수정한 캐릭터로 프롬프트 다시 만들기</button>
+      </details>
+
+      <div class="prompt-actions">
+        <button class="btn" id="copyAllBtn">📋 전체 프롬프트 복사</button>
+        <button class="btn" id="downloadTxtBtn">⬇️ 프롬프트 .txt 저장</button>
+      </div>
+
+      <ol class="prompts" id="promptList"></ol>
+
+      <details class="guide" open>
+        <summary>💡 무료 ChatGPT / Gemini 웹에서 캐릭터 안 흔들리게 만드는 법</summary>
+        <ol>
+          <li><b>1번을 "기준 이미지"로</b> 먼저 만드세요. 마음에 들 때까지 재생성 — 나머지의 기준이 됩니다.</li>
+          <li><b>같은 대화창에서 이어서</b> 만드세요. 직전(또는 1번) 이미지를 다시 첨부하고 "이 캐릭터를 똑같이 유지, 표정·글자만 변경: [프롬프트]".</li>
+          <li>캐릭터가 변하면 <b>색 hex를 다시 못 박아</b> 교정하세요.</li>
+          <li><b>투명 배경 PNG</b>로 요청. 안 되면 단색 배경으로 받아 <a href="https://remove.bg" target="_blank" rel="noopener">remove.bg</a>로 제거(이 툴이 자동 제거도 시도).</li>
+          <li><b>1:1 정사각, 중앙, 여백 12%</b>, 잘리지 않게 전신.</li>
+          <li><b>한글은 자주 깨집니다</b> — 짧게(1~4자), 깨지면 "글자 없이" 뽑고 Canva 등에서 직접 얹으세요.</li>
+          <li>무료 티어는 <b>일일 한도</b>가 있어요. 기준 이미지에 시간을 쓰고 나머지는 "표정·글자만 변경"으로 빠르게.</li>
+        </ol>
+      </details>
+
+      <button class="btn primary" id="toStep3Btn">생성한 이미지 업로드하러 가기 →</button>
+    </section>
+
+    <!-- STEP 3 -->
+    <section class="card hidden" id="step3">
+      <h2><span class="num">3</span> 생성한 이미지 업로드</h2>
+
+      <div class="modes">
+        <label class="mode active"><input type="radio" name="mode" value="individual" checked /> 개별 이미지 (한 장씩)</label>
+        <label class="mode"><input type="radio" name="mode" value="sheet" /> 그리드 시트 (여러 개가 한 장에)</label>
+      </div>
+      <p class="muted" id="modeHint">무료 웹에서 만든 이모티콘을 한 장씩 올리세요. 올린 순서대로 01, 02, … 번호가 매겨집니다.</p>
+
+      <div class="options">
+        <label>배경 제거:
+          <select id="removeBg">
+            <option value="auto">자동 (투명 아니면 제거 시도)</option>
+            <option value="on">항상 제거</option>
+            <option value="off">안 함 (이미 투명)</option>
+          </select>
+        </label>
+        <label class="outline-ctrl">흰 테두리: <input type="range" id="outline" min="0" max="20" value="0" /> <b id="outlineVal">0</b>px</label>
+        <span class="sheet-only" hidden>그리드:
+          <input type="number" id="rows" min="0" max="12" placeholder="행" style="width:3.5em" />×
+          <input type="number" id="cols" min="0" max="12" placeholder="열" style="width:3.5em" />
+          <small>(비우면 자동 분리)</small>
+        </span>
+        <span class="counter"><b id="genCount">0</b> / <span id="genNeed">?</span></span>
+      </div>
+
+      <div class="dropzone" id="genZone">
+        <input type="file" id="genInput" accept="image/png,image/jpeg,image/webp" multiple hidden />
+        <div class="dz-inner"><p id="genZoneText">생성한 이미지들을 끌어놓거나 클릭해서 선택 (여러 장 가능)</p></div>
+      </div>
+
+      <button class="btn primary" id="processBtn" disabled>규격에 맞게 변환 →</button>
+      <p class="status" id="processStatus"></p>
+    </section>
+
+    <!-- STEP 4 -->
+    <section class="card hidden" id="step4">
+      <h2><span class="num">4</span> 검토 &amp; 다운로드</h2>
+      <div class="row">
+        <span class="bgtoggle">미리보기 배경:
+          <button class="chip active" data-bg="checker">체커</button>
+          <button class="chip" data-bg="light">라이트</button>
+          <button class="chip" data-bg="dark">다크</button>
+        </span>
+        <span class="counter"><b id="doneCount">0</b> / <span id="doneNeed">?</span> 완료</span>
+      </div>
+      <p class="muted" id="mainHint" hidden>대표(main) 이미지로 쓸 칸을 선택하세요(OGQ는 대표·탭 자동 생성).</p>
+
+      <div class="grid" id="reviewGrid"></div>
+
+      <div class="prompt-actions">
+        <button class="btn primary" id="downloadZipBtn">⬇️ 전체 ZIP 다운로드</button>
+        <button class="btn" id="addMoreBtn">＋ 더 업로드 / 교체</button>
+      </div>
+    </section>
+  </main>
+
+  <footer><small>규격은 각 플랫폼 공식 가이드를 최종 기준으로 확인하세요. · Emoticon Studio</small></footer>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

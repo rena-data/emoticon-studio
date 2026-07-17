@@ -1,0 +1,4 @@
+# 선택(무거움): 자동 배경 제거. 업로드가 이미 투명 PNG면 불필요.
+# 설치: pip install -r requirements-rembg.txt
+rembg>=2.0.0
+onnxruntime>=1.17.0
