@@ -3,142 +3,458 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>이모티콘 스튜디오 — 스케치 한 장으로 이모티콘 완성</title>
+  <title>이모티콘 스튜디오</title>
+  <script>try{var t=localStorage.getItem('theme');if(t==='dark'||(!t&&window.matchMedia&&matchMedia('(prefers-color-scheme:dark)').matches))document.documentElement.setAttribute('data-theme','dark');}catch(e){}</script>
   <link rel="stylesheet" href="/static/css/style.css" />
 </head>
 <body>
-  <header class="hero">
-    <h1>🎨 이모티콘 스튜디오</h1>
-    <p>스케치 한 장 → 플랫폼 규격에 맞춘 이모티콘 세트를 개별 PNG로. <b>완전 무료</b></p>
-  </header>
+<div class="app">
+  <!-- SIDEBAR -->
+  <aside class="sidebar">
+    <div class="brand"><span class="logo">◆</span> 이모티콘 스튜디오</div>
+    <div class="theme-row"><span>🌗 라이트 · 다크</span>
+      <button class="theme-switch" id="themeToggle" aria-label="라이트/다크 모드 전환" title="라이트 · 다크 모드"><span class="ts-knob"></span></button>
+    </div>
+    <nav class="nav">
+      <p class="nav-group">만들기</p>
+      <button class="nav-item active" data-view="create"><span>✨</span> 스케치로 세트 만들기</button>
+      <p class="nav-group">도구</p>
+      <button class="nav-item" data-view="cut"><span>✂️</span> 시트 컷 분리</button>
+      <button class="nav-item" data-view="bg"><span>🧼</span> 배경 제거</button>
+      <button class="nav-item" data-view="outline"><span>⬜</span> 흰 테두리</button>
+      <button class="nav-item" data-view="resize"><span>📐</span> 규격 변환</button>
+      <button class="nav-item" data-view="check"><span>🔍</span> 검수 · 미리보기</button>
+      <p class="nav-group">정보</p>
+      <button class="nav-item" data-view="guide"><span>🔖</span> 가이드 · 바로가기</button>
+    </nav>
+    <div class="side-foot">
+      <medium>⚠️ 제출 전 각 플랫폼 공식 규격 재확인</medium>
+      Naver OGQ 24장·740×640<br>
+      카톡 고정 32장·360×360<br>
+      캬톡 미니 42장·180×180<br />
+    </div>
+  </aside>
 
-  <main>
-    <!-- STEP 1 -->
-    <section class="card" id="step1">
-      <h2><span class="num">1</span> 스케치 업로드 &amp; 플랫폼 선택</h2>
+  <!-- WORKSPACE -->
+  <main class="workspace">
 
-      <div class="platforms" id="platforms">
-        <label class="platform" data-key="naver_ogq">
-          <input type="radio" name="platform" value="naver_ogq" checked />
-          <div class="pbody"><b>네이버 OGQ 스티커</b><span>24종 · 740×640</span></div>
-        </label>
-        <label class="platform" data-key="kakao_static">
-          <input type="radio" name="platform" value="kakao_static" />
-          <div class="pbody"><b>카카오톡 (멈춰있는)</b><span>32종 · 360×360</span></div>
-        </label>
-        <label class="platform" data-key="mini_static">
-          <input type="radio" name="platform" value="mini_static" />
-          <div class="pbody"><b>카카오 미니</b><span>42종 · 180×180</span></div>
-        </label>
-      </div>
+    <!-- ===== CREATE (wizard) ===== -->
+    <section id="view-create" class="view">
+      <header class="view-head">
+        <h1>스케치로 이모티콘 세트 만들기</h1>
+        <p class="lead">스케치 한 장을 올리면 캐릭터를 인식하고, 원하는 상황별 프롬프트를 만들어 드립니다.<br> 생성은 무료 ChatGPT·Gemini 웹에서 시도해주세요.</p>
+      </header>
 
-      <div class="dropzone" id="sketchZone">
-        <input type="file" id="sketchInput" accept="image/png,image/jpeg,image/webp" hidden />
-        <div class="dz-inner">
-          <img id="sketchPreview" alt="" hidden />
-          <p id="sketchHint">스케치 이미지를 끌어놓거나 클릭해서 선택하세요<br /><small>PNG · JPG · WEBP (최대 10MB)</small></p>
+      <!-- step 1 -->
+      <div class="panel" id="c-step1">
+        <div class="panel-num">1</div>
+        <div class="panel-body">
+          <h3>플랫폼 선택 &amp; 스케치 업로드</h3>
+          <div class="chips platform-chips">
+            <label><input type="radio" name="platform" value="naver_ogq" checked /> <span>네이버 OGQ <em>24 · 740×640</em></span></label>
+            <label><input type="radio" name="platform" value="kakao_static" /> <span>카톡 고정콘 <em>32 · 360×360</em></span></label>
+            <label><input type="radio" name="platform" value="mini_static" /> <span>카톡 미니콘 <em>42 · 180×180</em></span></label>
+          </div>
+          <div class="dropzone" id="sketchZone">
+            <input type="file" id="sketchInput" accept="image/png,image/jpeg,image/webp" hidden />
+            <img id="sketchPreview" alt="" hidden />
+            <p id="sketchHint">스케치를 끌어놓거나 클릭해서 선택<br /><small>PNG · JPG · WEBP · 최대 10MB</small></p>
+          </div>
+          <button class="btn primary" id="analyzeBtn" disabled>분석 시작</button>
+          <p class="status" id="analyzeStatus"></p>
         </div>
       </div>
 
-      <button class="btn primary" id="analyzeBtn" disabled>분석 시작 →</button>
-      <p class="status" id="analyzeStatus"></p>
+      <!-- step 2 -->
+      <div class="panel hidden" id="c-step2">
+        <div class="panel-num">2</div>
+        <div class="panel-body">
+          <h3>캐릭터 확인 &amp; 상황 정하기</h3>
+          <div class="specsheet" id="specSheet"></div>
+
+          <details class="fold">
+            <summary>🧬 인식된 캐릭터 정보 (고급 · JSON 직접 수정)</summary>
+            <textarea id="charJson" spellcheck="false"></textarea>
+          </details>
+
+          <label class="field-label">🎨 화풍 <span class="hint">원하는 그림체를 고르면 프롬프트·삼면도의 아트 스타일이 그 화풍으로 바뀝니다.</span></label>
+          <div class="theme-selects"><select id="styleSelect" aria-label="화풍"></select></div>
+
+          <div class="ref-sheet">
+            <div class="ref-head"><span class="ref-badge">STEP 1</span> <b>캐릭터 기준 시트(삼면도) 먼저 만들기</b>
+              <span class="hint">이 시트를 각 이모티콘 생성 때 첨부하면 캐릭터가 안 흔들려요 (일관성 ↑)</span></div>
+            <div class="ref-actions">
+              <button class="btn primary" id="copyRefBtn">📋 삼면도 프롬프트 복사</button>
+            </div>
+            <details class="fold"><summary>삼면도 프롬프트 보기</summary><pre id="refPromptText" class="ref-pre"></pre></details>
+            <ol class="ref-guide">
+              <li>위 프롬프트를 무료 ChatGPT·Gemini에 붙여넣어 <b>삼면도 1장</b>을 만드세요 (마음에 들 때까지 재생성).</li>
+              <li>이 삼면도가 <b>캐릭터의 기준</b>이 됩니다.</li>
+              <li>아래 표정별 프롬프트를 쓸 때 <b>매번 이 삼면도를 첨부</b>하고 "이 캐릭터 유지, 표정·글자만 변경"이라고 요청하세요.</li>
+            </ol>
+          </div>
+
+          <label class="field-label"><span class="ref-badge">STEP 2</span> 테마 선택 <span class="hint">대테마와 중테마(상대)를 고르면 상황이 자동으로 채워집니다. "🔀 다시 섞기"로 다른 조합.</span></label>
+          <div class="theme-selects">
+            <select id="majorTheme" aria-label="대테마"></select>
+            <span class="sel-arrow">›</span>
+            <select id="subTheme" aria-label="중테마(상대)"><option value="">전체</option></select>
+          </div>
+
+          <label class="field-label">어떤 상황의 이모티콘을 만들까요? <span class="hint">한 줄에 하나. 큰따옴표 <b>"…"</b> 안 글자는 이미지에 새겨집니다. 자유롭게 추가·삭제·수정하세요.</span></label>
+          <textarea id="situations" class="sit-area" spellcheck="false" placeholder='예)&#10;행복하게 웃기&#10;축하하기 "축하해!"&#10;비 오는 날 우산 쓰기'></textarea>
+          <div class="sit-toolbar">
+            <span class="counter">현재 <b id="sitCount">0</b>줄 · 권장 <span id="sitNeed">?</span>개</span>
+            <button class="btn ghost" id="reshuffleBtn">🔀 다시 섞기</button>
+            <button class="btn primary" id="buildPromptsBtn">이 상황들로 프롬프트 만들기</button>
+          </div>
+
+          <div class="prompt-actions" id="promptActions" hidden>
+            <button class="btn" id="copyAllBtn">📋 전체 복사</button>
+            <button class="btn" id="downloadTxtBtn">⬇️ .txt 저장</button>
+          </div>
+          <ol class="prompts" id="promptList"></ol>
+
+          <details class="guide">
+            <summary>💡 무료 웹에서 캐릭터 안 흔들리게 만드는 법</summary>
+            <ol>
+              <li><b>1번을 기준 이미지로</b> 먼저 만드세요 — 나머지의 기준이 됩니다.</li>
+              <li><b>같은 대화창</b>에서 직전 이미지를 다시 첨부하며 "캐릭터 유지, 표정·글자만 변경".</li>
+              <li>캐릭터가 변하면 <b>색 hex를 다시 못 박아</b> 교정.</li>
+              <li><b>투명 배경 PNG</b>로 요청 (안 되면 배경 제거 도구 사용).</li>
+              <li><b>한글은 짧게</b> — 깨지면 글자 없이 뽑고 나중에 얹기.</li>
+            </ol>
+          </details>
+
+          <button class="btn primary" id="toStep3Btn" hidden>생성한 이미지 업로드하러 가기</button>
+        </div>
+      </div>
+
+      <!-- step 3 -->
+      <div class="panel hidden" id="c-step3">
+        <div class="panel-num">3</div>
+        <div class="panel-body">
+          <h3>생성한 이미지 업로드 &amp; 규격 변환</h3>
+          <div class="modes">
+            <label><input type="radio" name="cmode" value="individual" checked /> 개별 이미지</label>
+            <label><input type="radio" name="cmode" value="sheet" /> 그리드 시트 (여러 개가 한 장에)</label>
+          </div>
+          <div class="opts">
+            <label>배경 제거
+              <select id="cRemoveBg"><option value="auto">자동</option><option value="on">항상</option><option value="off">안 함</option></select>
+            </label>
+            <label>흰 테두리 <input type="range" id="cOutline" min="0" max="20" value="0" /> <b id="cOutlineVal">0</b>px</label>
+            <span class="sheet-only" hidden>그리드 <input type="number" id="cRows" min="0" max="12" placeholder="행" />×<input type="number" id="cCols" min="0" max="12" placeholder="열" /> <small>(비우면 자동)</small></span>
+            <span class="counter"><b id="cGenCount">0</b> / <span id="cGenNeed">?</span></span>
+          </div>
+          <div class="dropzone" id="genZone">
+            <input type="file" id="genInput" accept="image/png,image/jpeg,image/webp" multiple hidden />
+            <p id="genZoneText">생성한 이미지들을 끌어놓거나 클릭해서 선택</p>
+          </div>
+          <button class="btn primary" id="processBtn" disabled>규격에 맞게 변환</button>
+          <p class="status" id="processStatus"></p>
+        </div>
+      </div>
+
+      <!-- step 4 -->
+      <div class="panel hidden" id="c-step4">
+        <div class="panel-num">4</div>
+        <div class="panel-body">
+          <h3>검토 &amp; 다운로드</h3>
+          <div class="review-bar">
+            <span class="bgtoggle" data-scope="create">배경
+              <button class="chip active" data-bg="checker">체커</button><button class="chip" data-bg="light">라이트</button><button class="chip" data-bg="dark">다크</button>
+            </span>
+            <span class="counter"><b id="cDoneCount">0</b> / <span id="cDoneNeed">?</span> 완료</span>
+          </div>
+          <p class="hint" id="mainHint" hidden>대표(main)로 쓸 칸을 선택하세요 — OGQ는 대표·탭 자동 생성.</p>
+          <div class="grid" id="reviewGrid"></div>
+          <div class="prompt-actions">
+            <button class="btn primary" id="downloadZipBtn">⬇️ 전체 ZIP 다운로드</button>
+            <button class="btn" id="addMoreBtn">＋ 더 업로드 / 교체</button>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <!-- STEP 2 -->
-    <section class="card hidden" id="step2">
-      <h2><span class="num">2</span> 캐릭터 &amp; 프롬프트</h2>
-
-      <div class="specsheet" id="specSheet"></div>
-
-      <details class="charbox">
-        <summary>🧬 인식된 캐릭터 정보 (수정 후 프롬프트 재생성 가능)</summary>
-        <textarea id="charJson" spellcheck="false"></textarea>
-        <button class="btn" id="rebuildBtn">✏️ 수정한 캐릭터로 프롬프트 다시 만들기</button>
-      </details>
-
-      <div class="prompt-actions">
-        <button class="btn" id="copyAllBtn">📋 전체 프롬프트 복사</button>
-        <button class="btn" id="downloadTxtBtn">⬇️ 프롬프트 .txt 저장</button>
-      </div>
-
-      <ol class="prompts" id="promptList"></ol>
-
-      <details class="guide" open>
-        <summary>💡 무료 ChatGPT / Gemini 웹에서 캐릭터 안 흔들리게 만드는 법</summary>
-        <ol>
-          <li><b>1번을 "기준 이미지"로</b> 먼저 만드세요. 마음에 들 때까지 재생성 — 나머지의 기준이 됩니다.</li>
-          <li><b>같은 대화창에서 이어서</b> 만드세요. 직전(또는 1번) 이미지를 다시 첨부하고 "이 캐릭터를 똑같이 유지, 표정·글자만 변경: [프롬프트]".</li>
-          <li>캐릭터가 변하면 <b>색 hex를 다시 못 박아</b> 교정하세요.</li>
-          <li><b>투명 배경 PNG</b>로 요청. 안 되면 단색 배경으로 받아 <a href="https://remove.bg" target="_blank" rel="noopener">remove.bg</a>로 제거(이 툴이 자동 제거도 시도).</li>
-          <li><b>1:1 정사각, 중앙, 여백 12%</b>, 잘리지 않게 전신.</li>
-          <li><b>한글은 자주 깨집니다</b> — 짧게(1~4자), 깨지면 "글자 없이" 뽑고 Canva 등에서 직접 얹으세요.</li>
-          <li>무료 티어는 <b>일일 한도</b>가 있어요. 기준 이미지에 시간을 쓰고 나머지는 "표정·글자만 변경"으로 빠르게.</li>
-        </ol>
-      </details>
-
-      <button class="btn primary" id="toStep3Btn">생성한 이미지 업로드하러 가기 →</button>
-    </section>
-
-    <!-- STEP 3 -->
-    <section class="card hidden" id="step3">
-      <h2><span class="num">3</span> 생성한 이미지 업로드</h2>
-
-      <div class="modes">
-        <label class="mode active"><input type="radio" name="mode" value="individual" checked /> 개별 이미지 (한 장씩)</label>
-        <label class="mode"><input type="radio" name="mode" value="sheet" /> 그리드 시트 (여러 개가 한 장에)</label>
-      </div>
-      <p class="muted" id="modeHint">무료 웹에서 만든 이모티콘을 한 장씩 올리세요. 올린 순서대로 01, 02, … 번호가 매겨집니다.</p>
-
-      <div class="options">
-        <label>배경 제거:
-          <select id="removeBg">
-            <option value="auto">자동 (투명 아니면 제거 시도)</option>
-            <option value="on">항상 제거</option>
-            <option value="off">안 함 (이미 투명)</option>
-          </select>
-        </label>
-        <label class="outline-ctrl">흰 테두리: <input type="range" id="outline" min="0" max="20" value="0" /> <b id="outlineVal">0</b>px</label>
-        <span class="sheet-only" hidden>그리드:
-          <input type="number" id="rows" min="0" max="12" placeholder="행" style="width:3.5em" />×
-          <input type="number" id="cols" min="0" max="12" placeholder="열" style="width:3.5em" />
-          <small>(비우면 자동 분리)</small>
-        </span>
-        <span class="counter"><b id="genCount">0</b> / <span id="genNeed">?</span></span>
-      </div>
-
-      <div class="dropzone" id="genZone">
-        <input type="file" id="genInput" accept="image/png,image/jpeg,image/webp" multiple hidden />
-        <div class="dz-inner"><p id="genZoneText">생성한 이미지들을 끌어놓거나 클릭해서 선택 (여러 장 가능)</p></div>
-      </div>
-
-      <button class="btn primary" id="processBtn" disabled>규격에 맞게 변환 →</button>
-      <p class="status" id="processStatus"></p>
-    </section>
-
-    <!-- STEP 4 -->
-    <section class="card hidden" id="step4">
-      <h2><span class="num">4</span> 검토 &amp; 다운로드</h2>
-      <div class="row">
-        <span class="bgtoggle">미리보기 배경:
-          <button class="chip active" data-bg="checker">체커</button>
-          <button class="chip" data-bg="light">라이트</button>
-          <button class="chip" data-bg="dark">다크</button>
-        </span>
-        <span class="counter"><b id="doneCount">0</b> / <span id="doneNeed">?</span> 완료</span>
-      </div>
-      <p class="muted" id="mainHint" hidden>대표(main) 이미지로 쓸 칸을 선택하세요(OGQ는 대표·탭 자동 생성).</p>
-
-      <div class="grid" id="reviewGrid"></div>
-
-      <div class="prompt-actions">
-        <button class="btn primary" id="downloadZipBtn">⬇️ 전체 ZIP 다운로드</button>
-        <button class="btn" id="addMoreBtn">＋ 더 업로드 / 교체</button>
+    <!-- ===== TOOL: 시트 컷 분리 ===== -->
+    <section id="view-cut" class="view hidden tool" data-mode="sheet" data-preview="cut">
+      <header class="view-head"><h1>✂️ 시트 컷 분리</h1>
+        <p class="lead">여러 이모티콘이 한 장에 담긴 시트를 개별 컷으로 분리하고, 선택한 플랫폼 규격으로 맞춥니다.</p></header>
+      <div class="steps">
+        <div class="step"><span class="step-n">1</span><div class="step-body">
+          <h4>시트 이미지 업로드 <small>여러 장 가능</small></h4>
+          <div class="dropzone tool-drop"><input type="file" class="tool-input" accept="image/png,image/jpeg,image/webp" multiple hidden />
+            <p class="tool-drop-text">그리드 시트 이미지를 끌어놓거나 클릭</p></div>
+          <span class="counter"><b class="up-count">0</b>장 업로드됨</span>
+        </div></div>
+        <div class="step"><span class="step-n">2</span><div class="step-body">
+          <h4>출력 설정</h4>
+          <div class="opts">
+            <label>규격 <select class="opt-platform"><option value="naver_ogq">네이버 OGQ 740×640</option><option value="kakao_static">카톡 고정콘 360×360</option><option value="mini_static">카톡 미니콘 180×180</option></select></label>
+            <label>배경 제거 <select class="opt-removebg"><option value="auto">자동</option><option value="on">항상</option><option value="off">안 함</option></select></label>
+            <label>흰 테두리 <input type="range" class="opt-outline" min="0" max="20" value="0" /> <b class="opt-outline-val">0</b>px</label>
+            <span class="grid-in">그리드 <input type="number" class="opt-rows" min="0" max="12" placeholder="행" />×<input type="number" class="opt-cols" min="0" max="12" placeholder="열" /> <small>(비우면 자동 감지)</small></span>
+          </div>
+        </div></div>
+        <div class="step"><span class="step-n">3</span><div class="step-body">
+          <h4>미리보기 &amp; 변환</h4>
+          <div class="preview-head">분리 미리보기 <span class="bgtoggle live-bg"><button class="chip active" data-bg="checker">체커</button><button class="chip" data-bg="light">라이트</button><button class="chip" data-bg="dark">다크</button></span></div>
+          <div class="live tool-live live-checker"><p class="hint">시트를 올리면 분리 결과가 여기에 미리보기로 표시됩니다.</p></div>
+          <div class="reorder-box">
+            <div class="reorder-head">🗂 업로드한 시트 <small>여러 장이면 클릭해 미리볼 시트 선택</small></div>
+            <div class="reorder tool-reorder"></div>
+          </div>
+          <button class="btn primary tool-run" disabled>분리 &amp; 변환</button>
+          <p class="status tool-status"></p>
+        </div></div>
+        <div class="step"><span class="step-n">4</span><div class="step-body">
+          <h4>결과 &amp; 다운로드</h4>
+          <div class="review hidden">
+            <div class="review-bar"><span class="bgtoggle">배경 <button class="chip active" data-bg="checker">체커</button><button class="chip" data-bg="light">라이트</button><button class="chip" data-bg="dark">다크</button></span>
+              <span class="counter"><b class="tool-done">0</b>개 컷</span></div>
+            <div class="grid tool-grid"></div>
+            <button class="btn primary tool-download">⬇️ 전체 ZIP 다운로드</button>
+          </div>
+        </div></div>
       </div>
     </section>
+
+    <!-- ===== TOOL: 배경 제거 ===== -->
+    <section id="view-bg" class="view hidden tool" data-mode="individual" data-platform="original" data-removebg="on" data-preview="bg">
+      <header class="view-head"><h1>🧼 배경 제거</h1>
+        <p class="lead">이미지 배경을 자동으로 지워 투명 PNG로. 원본 크기를 유지합니다. (rembg 설치 필요)</p></header>
+      <div class="steps">
+        <div class="step"><span class="step-n">1</span><div class="step-body">
+          <h4>이미지 업로드 <small>최대 32장</small></h4>
+          <div class="dropzone tool-drop"><input type="file" class="tool-input" accept="image/png,image/jpeg,image/webp" multiple hidden />
+            <p class="tool-drop-text">배경을 지울 이미지들을 끌어놓거나 클릭</p></div>
+          <span class="counter"><b class="up-count">0</b> / 32 업로드됨</span>
+        </div></div>
+        <div class="step"><span class="step-n">2</span><div class="step-body">
+          <h4>미리보기 &amp; 적용</h4>
+          <div class="preview-head">미리보기 <span class="bgtoggle live-bg"><button class="chip active" data-bg="checker">체커</button><button class="chip" data-bg="light">라이트</button><button class="chip" data-bg="dark">다크</button></span></div>
+          <div class="live tool-live live-checker"><p class="hint">이미지를 올리면 배경 제거 결과가 여기에 표시됩니다.</p></div>
+          <div class="reorder-box">
+            <div class="reorder-head">🗂 이미지 목록 <small>드래그로 순서 변경 · 클릭하면 위 미리보기에 표시</small></div>
+            <div class="reorder tool-reorder"></div>
+          </div>
+          <button class="btn primary tool-run" disabled>모든 이미지에 적용</button>
+          <p class="status tool-status"></p>
+        </div></div>
+        <div class="step"><span class="step-n">3</span><div class="step-body">
+          <h4>결과 &amp; 다운로드</h4>
+          <div class="review hidden">
+            <div class="review-bar"><span class="bgtoggle">배경 <button class="chip active" data-bg="checker">체커</button><button class="chip" data-bg="light">라이트</button><button class="chip" data-bg="dark">다크</button></span>
+              <span class="counter"><b class="tool-done">0</b>개</span></div>
+            <div class="grid tool-grid"></div>
+            <button class="btn primary tool-download">⬇️ 전체 ZIP 다운로드</button>
+          </div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- ===== TOOL: 흰 테두리 ===== -->
+    <section id="view-outline" class="view hidden tool" data-mode="individual" data-platform="original" data-removebg="auto" data-preview="outline">
+      <header class="view-head"><h1>⬜ 흰 테두리</h1>
+        <p class="lead">캐릭터 실루엣에 스티커용 흰 외곽선을 추가합니다. 굵기를 조절하면 바로 미리보기로 확인하세요. 원본 크기 유지.</p></header>
+      <div class="steps">
+        <div class="step"><span class="step-n">1</span><div class="step-body">
+          <h4>이미지 업로드 <small>최대 32장 · 투명 PNG 권장</small></h4>
+          <div class="dropzone tool-drop"><input type="file" class="tool-input" accept="image/png,image/jpeg,image/webp" multiple hidden />
+            <p class="tool-drop-text">투명 PNG 이미지를 끌어놓거나 클릭</p></div>
+          <span class="counter"><b class="up-count">0</b> / 32 업로드됨</span>
+        </div></div>
+        <div class="step"><span class="step-n">2</span><div class="step-body">
+          <h4>테두리 굵기</h4>
+          <label class="range-row">굵기 <input type="range" class="opt-outline" min="0" max="20" value="6" /> <b class="opt-outline-val">6</b>px</label>
+        </div></div>
+        <div class="step"><span class="step-n">3</span><div class="step-body">
+          <h4>미리보기 &amp; 전체 적용</h4>
+          <div class="preview-head">미리보기 <span class="bgtoggle live-bg"><button class="chip active" data-bg="checker">체커</button><button class="chip" data-bg="light">라이트</button><button class="chip" data-bg="dark">다크</button></span></div>
+          <div class="live tool-live live-checker"><p class="hint">이미지를 올리면 여기에 테두리 미리보기가 표시됩니다.</p></div>
+          <div class="reorder-box">
+            <div class="reorder-head">🗂 이미지 목록 <small>드래그로 순서 변경 · 클릭하면 위 미리보기에 표시 · 순서대로 01, 02 … 번호</small></div>
+            <div class="reorder tool-reorder"></div>
+          </div>
+          <button class="btn primary tool-run" disabled>모든 이미지에 적용</button>
+          <p class="status tool-status"></p>
+        </div></div>
+        <div class="step"><span class="step-n">4</span><div class="step-body">
+          <h4>결과 &amp; 다운로드</h4>
+          <div class="review hidden">
+            <div class="review-bar"><span class="bgtoggle">배경 <button class="chip active" data-bg="checker">체커</button><button class="chip" data-bg="light">라이트</button><button class="chip" data-bg="dark">다크</button></span>
+              <span class="counter"><b class="tool-done">0</b>개</span></div>
+            <div class="grid tool-grid"></div>
+            <button class="btn primary tool-download">⬇️ 전체 ZIP 다운로드</button>
+          </div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- ===== TOOL: 규격 변환 ===== -->
+    <section id="view-resize" class="view hidden tool" data-mode="individual" data-preview="resize">
+      <header class="view-head"><h1>📐 규격 변환</h1>
+        <p class="lead">이미 만든 이모티콘을 선택한 플랫폼 규격(크기·투명·개별 PNG)으로 맞춰 ZIP으로.</p></header>
+      <div class="steps">
+        <div class="step"><span class="step-n">1</span><div class="step-body">
+          <h4>이미지 업로드 <small>최대 32장</small></h4>
+          <div class="dropzone tool-drop"><input type="file" class="tool-input" accept="image/png,image/jpeg,image/webp" multiple hidden />
+            <p class="tool-drop-text">규격을 맞출 이미지들을 끌어놓거나 클릭</p></div>
+          <span class="counter"><b class="up-count">0</b> / 32 업로드됨</span>
+        </div></div>
+        <div class="step"><span class="step-n">2</span><div class="step-body">
+          <h4>출력 설정</h4>
+          <div class="opts">
+            <label>규격 <select class="opt-platform"><option value="naver_ogq">네이버 OGQ 740×640</option><option value="kakao_static">카톡 고정콘 360×360</option><option value="mini_static">카톡 미니콘 180×180</option></select></label>
+            <label>배경 제거 <select class="opt-removebg"><option value="auto">자동</option><option value="on">항상</option><option value="off">안 함</option></select></label>
+            <label>흰 테두리 <input type="range" class="opt-outline" min="0" max="20" value="0" /> <b class="opt-outline-val">0</b>px</label>
+          </div>
+        </div></div>
+        <div class="step"><span class="step-n">3</span><div class="step-body">
+          <h4>미리보기 &amp; 적용</h4>
+          <div class="preview-head">미리보기 <span class="bgtoggle live-bg"><button class="chip active" data-bg="checker">체커</button><button class="chip" data-bg="light">라이트</button><button class="chip" data-bg="dark">다크</button></span></div>
+          <div class="live tool-live live-checker"><p class="hint">이미지를 올리면 선택 규격으로 변환된 미리보기가 표시됩니다.</p></div>
+          <div class="reorder-box">
+            <div class="reorder-head">🗂 이미지 목록 <small>드래그로 순서 변경 · 클릭하면 위 미리보기에 표시 · 순서대로 번호</small></div>
+            <div class="reorder tool-reorder"></div>
+          </div>
+          <button class="btn primary tool-run" disabled>모든 이미지에 적용</button>
+          <p class="status tool-status"></p>
+        </div></div>
+        <div class="step"><span class="step-n">4</span><div class="step-body">
+          <h4>결과 &amp; 다운로드</h4>
+          <div class="review hidden">
+            <div class="review-bar"><span class="bgtoggle">배경 <button class="chip active" data-bg="checker">체커</button><button class="chip" data-bg="light">라이트</button><button class="chip" data-bg="dark">다크</button></span>
+              <span class="counter"><b class="tool-done">0</b>개</span></div>
+            <div class="grid tool-grid"></div>
+            <button class="btn primary tool-download">⬇️ 전체 ZIP 다운로드</button>
+          </div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- ===== TOOL: 검수 · 미리보기 (클라이언트 검증) ===== -->
+    <section id="view-check" class="view hidden">
+      <header class="view-head"><h1>🔍 검수 · 미리보기</h1>
+        <p class="lead">완성한 이모티콘을 <b>수정하지 않고</b> 규격(크기·투명·용량·개수)에 맞는지 확인하고, 메신저에서 어떻게 보이는지 미리봅니다.</p></header>
+      <div class="panel"><div class="panel-body">
+        <div class="opts">
+          <label>검사 규격
+            <select id="chkPlatform"><option value="naver_ogq">네이버 OGQ 740×640</option><option value="kakao_static">카톡 고정콘 360×360</option><option value="mini_static">카톡 미니콘 180×180</option></select>
+          </label>
+        </div>
+        <div class="dropzone" id="chkZone"><input type="file" id="chkInput" accept="image/png,image/jpeg,image/webp" multiple hidden />
+          <p id="chkText">검사할 이모티콘 PNG를 끌어놓거나 클릭 (여러 장)</p></div>
+        <div id="chkSummary" class="chk-summary" hidden></div>
+        <div class="review-bar" id="chkBar" hidden>
+          <span class="bgtoggle" id="chkBg">배경 <button class="chip active" data-bg="checker">체커</button><button class="chip" data-bg="light">라이트</button><button class="chip" data-bg="dark">다크</button></span>
+          <button class="btn ghost" id="chkReset">초기화</button>
+        </div>
+        <div class="grid" id="chkGrid"></div>
+
+        <div id="chkPreview" class="phone-preview">
+          <p class="preview-caption">📱 메신저 미리보기 <small>실제 표시 크기로 확인</small></p>
+          <div class="iphone">
+            <div class="dyn-island"></div>
+            <div class="i-screen">
+            <div class="i-status"><span class="i-time">9:41</span><span class="i-icons"><span class="i-sig"></span><span class="i-5g">5G</span><span class="i-batt"></span></span></div>
+            <div class="i-navbar"><span class="i-back">‹</span><span class="i-title">친구</span><span class="i-menu">☰</span></div>
+            <div class="i-chat">
+              <div class="i-bubble them">이런 이모티콘 어때?</div>
+              <div class="i-sticker"><img id="chkPreviewImg" alt="" /></div>
+              <div class="i-bubble me">오 완전 귀엽다 ㅋㅋㅋ</div>
+              <div class="i-bubble them">빨리 이모티콘 사용하고 싶다ㅎㅎ</div>
+            </div>
+            <div class="i-inputbar"><span class="i-plus">＋</span><span class="i-field">메시지 입력</span><span class="i-send">↑</span></div>
+            <div class="i-home"></div>
+            </div>
+          </div>
+          <p class="hint">그리드에서 이모티콘을 클릭하면 위 화면에 표시됩니다.</p>
+        </div>
+      </div></div>
+    </section>
+
+    <!-- ===== GUIDE / LINKS ===== -->
+    <section id="view-guide" class="view hidden">
+      <header class="view-head"><h1>🔖 가이드 · 바로가기</h1>
+        <p class="lead">어디에 등록하고 파는지, 요즘 트렌드는 어떤지, 처음이라면 무엇부터 볼지 — 공식 사이트로 바로 이동하세요. <small>(새 탭에서 열립니다)</small></p></header>
+      <div id="guideBody">
+        <div class="guide-group">
+          <h3>🏪 판매처 &amp; 등록처</h3>
+          <p class="g-desc">이모티콘을 <b>어디서 팔고, 어디에 등록</b>하는지 — 플랫폼별 스토어와 창작자 등록 창구.</p>
+          <div class="link-cards">
+            <a class="link-card" href="https://e.kakao.com/" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">💛</span><span class="lc-title">카카오 이모티콘샵</span><span class="lc-tag shop">판매</span><span class="lc-plat">카카오</span></div>
+              <div class="lc-desc">카카오톡 이모티콘을 구매·다운로드하는 공식 스토어.</div><div class="lc-go">바로가기 ↗</div></a>
+            <a class="link-card" href="https://emoticonstudio.kakao.com/" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">💛</span><span class="lc-title">카카오 이모티콘 스튜디오</span><span class="lc-tag reg">등록</span><span class="lc-plat">카카오</span></div>
+              <div class="lc-desc">직접 만든 이모티콘을 제안·심사받아 출시하는 공식 제작 플랫폼.</div><div class="lc-go">바로가기 ↗</div></a>
+            <a class="link-card" href="https://ogqmarket.naver.com/" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">🟢</span><span class="lc-title">네이버 OGQ마켓</span><span class="lc-tag shop">판매</span><span class="lc-plat">네이버 OGQ</span></div>
+              <div class="lc-desc">스티커·이미지를 네이버 블로그·카페 등에서 쓰도록 파는 스토어.</div><div class="lc-go">바로가기 ↗</div></a>
+            <a class="link-card" href="https://creators.ogq.me/" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">🟢</span><span class="lc-title">OGQ 크리에이터 스튜디오</span><span class="lc-tag reg">등록</span><span class="lc-plat">네이버 OGQ</span></div>
+              <div class="lc-desc">스티커를 업로드·심사받아 네이버·SOOP 등 여러 마켓에 동시 판매.</div><div class="lc-go">바로가기 ↗</div></a>
+            <a class="link-card" href="https://store.line.me/" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">💚</span><span class="lc-title">라인 스토어</span><span class="lc-tag shop">판매</span><span class="lc-plat">LINE</span></div>
+              <div class="lc-desc">라인 크리에이터·공식 스티커를 구매하는 글로벌 웹 스토어.</div><div class="lc-go">바로가기 ↗</div></a>
+            <a class="link-card" href="https://creator.line.me/ko/" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">💚</span><span class="lc-title">라인 크리에이터스 마켓</span><span class="lc-tag reg">등록</span><span class="lc-plat">LINE</span></div>
+              <div class="lc-desc">누구나 스티커를 만들어 전 세계에 등록·판매하는 공식 창작자 플랫폼.</div><div class="lc-go">바로가기 ↗</div></a>
+            <a class="link-card" href="https://stickerfarm.mojitok.com/" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">💬</span><span class="lc-title">모히톡 스티커팜</span><span class="lc-tag reg">등록</span><span class="lc-plat">mojitok</span></div>
+              <div class="lc-desc">이메일 가입만으로 업로드해 제휴 메신저 전반에 유통하는 글로벌 플랫폼.</div><div class="lc-go">바로가기 ↗</div></a>
+          </div>
+        </div>
+
+        <div class="guide-group">
+          <h3>📈 트렌드 파악</h3>
+          <p class="g-desc">요즘 <b>뭐가 잘 팔리고 어떤 화풍이 뜨는지</b> — 랭킹과 공식 트렌드 소식.</p>
+          <div class="link-cards">
+            <a class="link-card" href="https://e.kakao.com/item/hot" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">🔥</span><span class="lc-title">카카오 인기 이모티콘</span><span class="lc-plat">카카오</span></div>
+              <div class="lc-desc">지금 가장 많이 쓰이는 인기 이모티콘 실시간 랭킹.</div><div class="lc-go">바로가기 ↗</div></a>
+            <a class="link-card" href="https://e.kakao.com/item/new" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">🆕</span><span class="lc-title">카카오 신규 이모티콘</span><span class="lc-plat">카카오</span></div>
+              <div class="lc-desc">새로 출시된 이모티콘 모음 — 최신 콘셉트·화풍 흐름 파악.</div><div class="lc-go">바로가기 ↗</div></a>
+            <a class="link-card" href="https://brunch.co.kr/@kakaoemoticon" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">📝</span><span class="lc-title">카카오 이모티콘 공식 브런치</span><span class="lc-plat">카카오</span></div>
+              <div class="lc-desc">카카오 이모티콘 팀의 트렌드 리포트·기획전 소식 공식 블로그.</div><div class="lc-go">바로가기 ↗</div></a>
+            <a class="link-card" href="https://store.line.me/stickershop/showcase/top_creators/ko" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">🌏</span><span class="lc-title">라인 인기 크리에이터 스티커</span><span class="lc-plat">LINE</span></div>
+              <div class="lc-desc">글로벌 인기 스티커 순위 — 해외 이모티콘 트렌드 참고.</div><div class="lc-go">바로가기 ↗</div></a>
+          </div>
+        </div>
+
+        <div class="guide-group">
+          <h3>🐣 처음이라면 · 제작 가이드</h3>
+          <p class="g-desc">처음 등록한다면 <b>규격·제안 절차·심사 기준</b>부터. 반려를 줄이는 공식 가이드.</p>
+          <div class="link-cards">
+            <a class="link-card" href="https://emoticonstudio.kakao.com/pages/start" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">💛</span><span class="lc-title">카카오 제안 가이드(시작하기)</span><span class="lc-tag guide">가이드</span><span class="lc-plat">카카오</span></div>
+              <div class="lc-desc">이모티콘 종류·제작 사양·제안 절차를 단계별로 안내.</div><div class="lc-go">바로가기 ↗</div></a>
+            <a class="link-card" href="https://emoticonstudio.kakao.com/guideline" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">💛</span><span class="lc-title">카카오 운영 원칙(심사 기준)</span><span class="lc-tag guide">가이드</span><span class="lc-plat">카카오</span></div>
+              <div class="lc-desc">승인·미승인 기준과 창작 원칙 — 반려를 줄이려면 필독.</div><div class="lc-go">바로가기 ↗</div></a>
+            <a class="link-card" href="https://creators.ogq.me/guides/contents/sticker" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">🟢</span><span class="lc-title">OGQ 스티커 제작 가이드</span><span class="lc-tag guide">가이드</span><span class="lc-plat">네이버 OGQ</span></div>
+              <div class="lc-desc">규격(740×640 등)·다크모드·심사 절차 등 초보 제작 요건 정리.</div><div class="lc-go">바로가기 ↗</div></a>
+            <a class="link-card" href="https://creator.line.me/ko/howto/" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">💚</span><span class="lc-title">라인 이용 방법(등록~정산)</span><span class="lc-tag guide">가이드</span><span class="lc-plat">LINE</span></div>
+              <div class="lc-desc">스티커 등록부터 판매·수익 정산까지 전 과정 안내.</div><div class="lc-go">바로가기 ↗</div></a>
+            <a class="link-card" href="https://creator.line.me/ko/guideline/sticker/" target="_blank" rel="noopener">
+              <div class="lc-top"><span class="lc-ico">💚</span><span class="lc-title">라인 스티커 가이드라인</span><span class="lc-tag guide">가이드</span><span class="lc-plat">LINE</span></div>
+              <div class="lc-desc">이미지 규격·심사 통과 기준 — 등록 전 반드시 확인.</div><div class="lc-go">바로가기 ↗</div></a>
+          </div>
+        </div>
+
+        <p class="hint" style="margin-top:20px">※ 링크·규격은 각 플랫폼 사정으로 바뀔 수 있어요. 제출 전 공식 페이지에서 최종 확인하세요.</p>
+      </div>
+    </section>
+
   </main>
-
-  <footer><small>규격은 각 플랫폼 공식 가이드를 최종 기준으로 확인하세요. · Emoticon Studio</small></footer>
-
-  <script src="/static/js/app.js"></script>
+</div>
+<script src="/static/js/app.js"></script>
 </body>
 </html>

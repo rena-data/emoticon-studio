@@ -5,7 +5,10 @@ v1 생성 모드는 "prompt_export": 서버는 프롬프트까지만 만들고, 
 하나가 유일한 경계(seam)이며, 향후 자동생성 프로바이더는 여기 딕셔너리에 한 줄 추가.
 """
 
+import json
 import os
+import random
+import re
 
 from google.genai import types
 
@@ -140,10 +143,40 @@ def _join(items, fallback=""):
     return ", ".join(items) or fallback
 
 
-def build_one_prompt(character: dict, item: dict, spec: Spec, notes: str = "") -> str:
+# --- 화풍(아트 스타일) 프리셋 -------------------------------------------------
+# "" = 원본 유지(스케치에서 분석된 화풍). 그 외는 프롬프트의 화풍 구절을 통째로 대체.
+STYLE_LABELS = {
+    "": "원본 유지", "cute": "귀여운 카툰", "bold": "두꺼운 외곽선(카톡풍)",
+    "minimal": "미니멀 라인", "flat": "심플 플랫", "3d": "3D 입체",
+    "pixel": "픽셀아트", "watercolor": "수채화", "anime": "애니풍", "crayon": "크레용 손그림",
+}
+ART_STYLES = {
+    "cute": "cute kawaii chibi cartoon sticker, soft rounded shapes, clean bold outline, flat bright colors",
+    "bold": "flat 2D sticker with thick bold uniform dark outline, high-contrast flat colors, KakaoTalk emoticon style",
+    "minimal": "minimal simple line-art sticker, thin clean single-weight outline, flat minimal colors, lots of empty space",
+    "flat": "flat vector illustration, little or no outline, solid flat colors, clean geometric simple shapes",
+    "3d": "cute 3D-rendered character, soft studio lighting, smooth glossy rounded surfaces, subtle soft shadows",
+    "pixel": "retro pixel-art sprite, crisp blocky pixels, small limited color palette, no anti-aliasing",
+    "watercolor": "soft watercolor illustration, gentle color washes and gradients, light sketchy outline, textured paper feel",
+    "anime": "soft anime / Ghibli-inspired illustration, gentle cel shading, delicate clean linework, warm soft colors",
+    "crayon": "hand-drawn crayon doodle style, rough textured childlike strokes, warm playful charm",
+}
+
+
+def _art_line(character: dict, style: str = "") -> str:
+    """화풍 구절. style 프리셋이 있으면 통째로 대체, 없으면 캐릭터 분석값 사용."""
+    preset = ART_STYLES.get(style, "") if style else ""
+    if preset:
+        return f"- Art style: {preset}."
+    line = character.get("line", {}) or {}
+    return (f"- Art style: {character.get('art_style', 'flat 2D cartoon sticker')}, "
+            f"{line.get('weight', 'bold')} outline in {line.get('color', '#3a2e2e')}, "
+            f"{character.get('shading', 'flat, no shading')}, {character.get('shape_language', 'rounded soft shapes')}.")
+
+
+def build_one_prompt(character: dict, item: dict, spec: Spec, style: str = "") -> str:
     """캐릭터 DNA + 표정/메시지 1개 + 플랫폼 → 무료 웹에 붙여넣을 영어 이미지 프롬프트."""
     w, h = spec.canvas
-    line = character.get("line", {}) or {}
     caption = item.get("text", "")
     action = item.get("action", "")
 
@@ -152,10 +185,7 @@ def build_one_prompt(character: dict, item: dict, spec: Spec, notes: str = "") -
         f"{character.get('one_line_identity', 'a cute mascot character')}.",
         "",
         "CHARACTER (keep 100% identical in every image):",
-        f"- Art style: {character.get('art_style', 'flat 2D cartoon sticker')}, "
-        f"{line.get('weight', 'bold')} outline in {line.get('color', '#3a2e2e')}, "
-        f"{character.get('shading', 'flat, no shading')}, "
-        f"{character.get('shape_language', 'rounded soft shapes')}.",
+        _art_line(character, style),
         f"- Exact colors: {_fmt_colors(character)}.",
         f"- Signature features (must appear): {_join(character.get('distinctive_features'), 'as in the reference')}.",
     ]
@@ -173,12 +203,12 @@ def build_one_prompt(character: dict, item: dict, spec: Spec, notes: str = "") -
         parts.append(f"- Action / pose: {action}.")
     if caption:
         parts += [
-            f'- Korean caption ON the image: "{caption}" — render EXACTLY these Korean characters, '
-            "bold rounded hand-lettered style, high contrast, no other text. "
-            "If Korean cannot be rendered cleanly, leave clear empty space for the caption instead of garbled text.",
+            f'- Korean caption placed at the TOP of the image, ABOVE the character\'s head: "{caption}" — '
+            "render EXACTLY these Korean characters in a bold rounded hand-lettered speech style, high contrast, "
+            "clearly readable, positioned in the upper area above the character so it reads like what the character is saying. "
+            "Leave enough empty space at the top for the text and keep the character in the lower-center. No other text. "
+            "If Korean cannot be rendered cleanly, leave clear empty space at the top instead of garbled characters.",
         ]
-    if notes.strip():
-        parts.append(f"- Extra note: {notes.strip()}.")
 
     parts += [
         "",
@@ -191,30 +221,124 @@ def build_one_prompt(character: dict, item: dict, spec: Spec, notes: str = "") -
     return "\n".join(parts)
 
 
-def build_prompts(character: dict, spec: Spec, notes: str = "") -> list[dict]:
+def build_reference_prompt(character: dict, style: str = "") -> str:
+    """캐릭터 기준 시트(삼면도) 프롬프트 — 무료 웹에서 먼저 만들어 매 생성에 레퍼런스로 첨부하면 일관성↑."""
+    parts = [
+        f"Create a CHARACTER REFERENCE SHEET (model sheet / turnaround) of ONE {character.get('species_type', 'character')} — "
+        f"{character.get('one_line_identity', 'a cute mascot character')}.",
+        "",
+        "Show the SAME character in three views side by side in one image:",
+        "front view, 3/4 view, and side view — full body, relaxed neutral standing pose, "
+        "identical size and proportions across all three.",
+        "",
+        "CHARACTER SPEC (this defines the character for ALL future drawings — keep it identical):",
+        _art_line(character, style),
+        f"- Exact colors: {_fmt_colors(character)}.",
+        f"- Signature features (must appear): {_join(character.get('distinctive_features'), 'as in the reference')}.",
+    ]
+    if character.get("accessories"):
+        parts.append(f"- Always wears: {_join(character.get('accessories'))}.")
+    parts += [
+        "",
+        "FORMAT: fully transparent background (PNG alpha) or flat plain white; clean flat lighting; "
+        "neutral friendly expression; no text, no props, no background scenery. "
+        "This sheet is the reference used to keep the character identical across every emoticon later.",
+    ]
+    return "\n".join(parts)
+
+
+def build_prompts(character: dict, spec: Spec, style: str = "") -> list[dict]:
     out = []
     for i, item in enumerate(TAXONOMY[: spec.count], start=1):
         out.append({
             "id": i,
             "expression": item["label"],
             "message": item.get("text", ""),
-            "prompt_text": build_one_prompt(character, item, spec, notes),
+            "prompt_text": build_one_prompt(character, item, spec, style),
+        })
+    return out
+
+
+def _tax_line(item: dict) -> str:
+    return f'{item["label"]} "{item["text"]}"' if item.get("text") else item["label"]
+
+
+# --- 테마별 상황 풀 (매번 다른 조합을 위해 큰 풀에서 샘플링) --------------------
+# THEME_LABELS 는 프론트 칩 라벨. THEME_POOLS 각 값은 상황 문자열 리스트.
+THEME_LABELS = {
+    "basic": "기본 감정", "daily": "일상", "love": "연애", "couple": "커플",
+    "family": "가족", "work": "직장", "social": "친구·모임", "season": "시즌",
+}
+THEME_POOLS: dict[str, list[str]] = {"basic": [_tax_line(item) for item in TAXONOMY]}
+_pools_path = os.path.join(os.path.dirname(__file__), "theme_pools.json")
+if os.path.exists(_pools_path):
+    with open(_pools_path, encoding="utf-8") as _f:
+        THEME_POOLS.update(json.load(_f))  # daily/love/couple/family/work/social/season
+
+
+# 페르소나별(타겟 상대) 풀 (theme -> {persona: [situations]})
+_persona_path = os.path.join(os.path.dirname(__file__), "persona_pools.json")
+PERSONA_POOLS: dict[str, dict[str, list[str]]] = {}
+if os.path.exists(_persona_path):
+    with open(_persona_path, encoding="utf-8") as _f:
+        PERSONA_POOLS = json.load(_f)
+
+
+def personas_for(theme: str) -> list[str]:
+    """대테마의 중테마(페르소나) 목록. 없으면 빈 리스트."""
+    return list(PERSONA_POOLS.get(theme, {}))
+
+
+def sample_situations(theme: str, count: int, persona: str = "") -> list[str]:
+    """해당 테마(+페르소나) 풀에서만 최대 count 개 샘플. 풀이 작으면 있는 만큼만 반환한다.
+    다른 대테마·페르소나에 안 맞는 상황을 억지로 섞지 않는다(부족해도 채우지 않음)."""
+    pool = PERSONA_POOLS.get(theme, {}).get(persona) if persona else None
+    if not pool:
+        pool = THEME_POOLS.get(theme) or THEME_POOLS["basic"]
+    return random.sample(pool, min(count, len(pool)))
+
+
+_CAP_RE = re.compile(r'["“”「『](.+?)["“”」』]')
+
+
+def _parse_situation(line: str) -> dict:
+    """유저 입력 한 줄 → 프롬프트 항목. 따옴표(" " 「」 『』) 안은 이미지에 넣을 한글 캡션."""
+    line = line.strip()
+    m = _CAP_RE.search(line)
+    text = m.group(1).strip() if m else ""
+    label = _CAP_RE.sub("", line).strip() or line
+    return {"label": label, "expr": label, "action": "", "text": text}
+
+
+def build_prompts_from_situations(character: dict, spec: Spec, situations: list[str], style: str = "") -> list[dict]:
+    """유저가 직접 입력한 상황 목록 → 프롬프트. 개수는 유저가 정한 만큼."""
+    out = []
+    for i, raw in enumerate([s for s in situations if s.strip()], start=1):
+        item = _parse_situation(raw)
+        out.append({
+            "id": i,
+            "expression": item["label"],
+            "message": item["text"],
+            "prompt_text": build_one_prompt(character, item, spec, style),
         })
     return out
 
 
 # --- 생성 프로바이더 심 (유일한 경계) -----------------------------------------
-def _prompt_export(spec: Spec, sketch, character, notes) -> dict:
+def _prompt_export(spec: Spec, sketch, character, situations, style) -> dict:
     if character is None:
         if sketch is None:
             raise ValueError("스케치 또는 캐릭터 정보가 필요합니다.")
         character = analyze_sketch(sketch)
+    prompts = (build_prompts_from_situations(character, spec, situations, style) if situations
+               else build_prompts(character, spec, style))
     return {
         "platform": spec.key,
-        "count": spec.count,
+        "count": spec.count,                      # 플랫폼 필요 개수(가이드용)
         "character": character,
         "spec_sheet": spec_sheet(spec),
-        "prompts": build_prompts(character, spec, notes or ""),
+        "reference_prompt": build_reference_prompt(character, style),  # 삼면도 기준 시트 프롬프트
+        "prompts": prompts,
     }
 
 
@@ -222,16 +346,19 @@ _PROVIDERS = {"prompt_export": _prompt_export}
 # v2: _PROVIDERS["auto_generate"] = _auto_generate  ← 함수 1개 + 이 한 줄이면 자동생성 추가
 
 
-def generate_prompt_pack(spec: Spec, sketch=None, character: dict | None = None, notes: str = "") -> dict:
-    """유일한 경계. {platform, count, character, spec_sheet, prompts} 반환.
+def generate_prompt_pack(spec: Spec, sketch=None, character: dict | None = None,
+                         situations: list[str] | None = None, style: str = "") -> dict:
+    """유일한 경계. {platform, count, character, spec_sheet, reference_prompt, prompts} 반환.
     - sketch 주어짐 → 비전으로 캐릭터 추출 후 프롬프트 작성.
     - character 주어짐 → 비전 생략, 프롬프트만 재작성(무비용).
+    - situations 주어짐 → 고정 택소노미 대신 유저 입력 상황으로 프롬프트 작성.
+    - style 주어짐 → 화풍 프리셋으로 아트 스타일 구절 대체.
     """
     provider = os.getenv("GENERATION_PROVIDER", "prompt_export")
     fn = _PROVIDERS.get(provider)
     if fn is None:
         raise ValueError(f"알 수 없는 생성 프로바이더: {provider}")
-    return fn(spec, sketch, character, notes)
+    return fn(spec, sketch, character, situations, style)
 
 
 if __name__ == "__main__":
@@ -262,8 +389,49 @@ if __name__ == "__main__":
         capped = [p for p in prompts if p["message"]]
         assert capped and capped[0]["message"] in capped[0]["prompt_text"]
     # 프로바이더 심: character 경로(무API)
-    pack = _prompt_export(get_spec("mini_static"), None, fake, "")
+    pack = _prompt_export(get_spec("mini_static"), None, fake, None, "")
     assert pack["count"] == 42 and len(pack["prompts"]) == 42
+    # 삼면도 레퍼런스 프롬프트 — hex 색·특징 포함
+    assert "REFERENCE SHEET" in pack["reference_prompt"] and "#FFF3E0" in pack["reference_prompt"]
+    # 화풍 프리셋 — 지정 시 프롬프트·삼면도의 아트스타일 구절이 대체됨
+    styled = _prompt_export(get_spec("kakao_static"), None, fake, None, "pixel")
+    assert "pixel-art" in styled["prompts"][0]["prompt_text"]
+    assert "pixel-art" in styled["reference_prompt"]
+    assert "flat 2D kawaii" not in styled["prompts"][0]["prompt_text"]  # 원본 화풍 대체됨
+    assert "#FFF3E0" in styled["prompts"][0]["prompt_text"]  # 색은 유지
+
+    # 유저 상황 입력 → 캡션 파싱(따옴표) + 개수는 입력 줄 수
+    sits = ['커피 마시며 행복해하기', '축하하기 "축하해!"', '비 오는 날 우산 쓰기', '  ']
+    sp = build_prompts_from_situations(fake, get_spec("kakao_static"), sits)
+    assert len(sp) == 3, "빈 줄 제외 3개"
+    assert sp[1]["message"] == "축하해!" and sp[1]["expression"] == "축하하기"
+    assert "축하해!" in sp[1]["prompt_text"]
+    assert sp[0]["message"] == "" and "커피" in sp[0]["prompt_text"]
+    pack2 = _prompt_export(get_spec("naver_ogq"), None, fake, sits, "")
+    assert len(pack2["prompts"]) == 3  # 상황 개수만큼
+
+    # 테마 풀 샘플링
+    for th in ("basic", "daily", "love", "couple", "family", "work", "social"):
+        assert len(THEME_POOLS.get(th, [])) >= 24, f"{th} 풀이 너무 작다"
+        assert len(sample_situations(th, 24)) == 24
+    assert len(sample_situations("없는테마", 10)) == 10  # basic 폴백
+    assert len(sample_situations("social", 999)) == len(THEME_POOLS["social"])  # 풀 전부
+    # 샘플이 실제 프롬프트로 조립되는지
+    wp = build_prompts_from_situations(fake, get_spec("kakao_static"), sample_situations("work", 32))
+    assert len(wp) == 32 and all(p["prompt_text"] for p in wp)
+
+    # 페르소나(중테마) 샘플링
+    assert "엄마" in personas_for("family") and "상사" in personas_for("work")
+    assert personas_for("basic") == []  # 페르소나 없는 테마
+    fam = sample_situations("family", 32, "엄마")  # 풀(16)<32 → 있는 16개만, 전부 엄마 상황(안 채움)
+    mom = set(PERSONA_POOLS["family"]["엄마"])
+    assert len(fam) == 16 and all(s in mom for s in fam)
+    sm = sample_situations("love", 10, "썸남")  # 풀(18)>=10 → 페르소나에서 10개
+    assert len(sm) == 10 and all(s in set(PERSONA_POOLS["love"]["썸남"]) for s in sm)
+    # 시즌+봄 → 전부 봄 상황만(기본 감정 안 섞임)
+    spring = sample_situations("season", 42, "봄")
+    assert all(s in set(PERSONA_POOLS["season"]["봄"]) for s in spring)
+    assert not (set(spring) & set(THEME_POOLS["basic"])), "봄에 기본 감정이 섞이면 안 됨"
 
     # RGBA/P 스케치 전처리 — JPEG 저장 크래시(cannot write mode RGBA as JPEG) 방지
     from PIL import Image

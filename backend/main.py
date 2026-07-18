@@ -20,9 +20,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 load_dotenv(ROOT / ".env")
 
-from emoticon.generate import generate_prompt_pack
-from emoticon.images import build_zip, process, split_sheet
-from emoticon.specs import get_spec
+from emoticon.generate import STYLE_LABELS, THEME_LABELS, generate_prompt_pack, personas_for, sample_situations
+from emoticon.images import build_zip, process, process_original, split_sheet
+from emoticon.specs import PLATFORMS, get_spec
 
 app = FastAPI(title="Emoticon Studio API")
 
@@ -114,9 +114,41 @@ async def index():
     return FileResponse(str(FRONTEND / "index.html"))
 
 
+@app.get("/api/specs")
+async def specs_ep():
+    """검수 도구가 규격을 단일 소스(specs.py)에서 읽도록 노출."""
+    return {k: {"label": s.label, "count": s.count, "w": s.canvas[0], "h": s.canvas[1],
+                "dpi": s.dpi, "max_bytes": s.max_bytes} for k, s in PLATFORMS.items()}
+
+
+@app.get("/api/themes")
+async def themes_ep():
+    """테마 칩 목록 (key → 한국어 라벨)."""
+    return THEME_LABELS
+
+
+@app.get("/api/styles")
+async def styles_ep():
+    """화풍(아트 스타일) 프리셋 목록 (key → 한국어 라벨)."""
+    return STYLE_LABELS
+
+
+@app.get("/api/personas")
+async def personas_ep(theme: str = "basic"):
+    """대테마의 중테마(타겟 페르소나) 목록."""
+    return {"theme": theme, "personas": personas_for(theme)}
+
+
+@app.get("/api/situations")
+async def situations_ep(theme: str = "basic", count: int = 24, persona: str = ""):
+    """테마(+페르소나) 풀에서 count 개 무작위 샘플. 여러 번 호출하면 매번 다른 조합."""
+    count = max(1, min(count, 100))
+    return {"theme": theme, "persona": persona, "situations": sample_situations(theme, count, persona)}
+
+
 # --- 1) 스케치 분석 → 캐릭터 + 프롬프트 + 규격표 ------------------------------
 @app.post("/api/analyze-sketch")
-async def analyze_sketch_ep(request: Request, file: UploadFile = File(...), platform: str = Form(...)):
+async def analyze_sketch_ep(request: Request, file: UploadFile = File(...), platform: str = Form(...), style: str = Form("")):
     _rate_limit(request, "analyze", max_requests=10)
     spec = _spec_or_400(platform)
     if file.content_type not in _VALID_IMAGE_TYPES:
@@ -126,7 +158,7 @@ async def analyze_sketch_ep(request: Request, file: UploadFile = File(...), plat
         raise HTTPException(400, "파일 크기가 10MB를 초과합니다.")
     try:
         image = Image.open(io.BytesIO(contents))
-        return generate_prompt_pack(spec, sketch=image)
+        return generate_prompt_pack(spec, sketch=image, style=style)
     except HTTPException:
         raise
     except ValueError as e:
@@ -143,8 +175,12 @@ async def prompts_ep(request: Request, data: dict):
     character = data.get("character")
     if not isinstance(character, dict) or not character:
         raise HTTPException(400, "character 정보가 필요합니다.")
+    situations = data.get("situations")  # 유저 입력 상황 목록(선택). 없으면 기본 택소노미.
+    if situations is not None and not isinstance(situations, list):
+        raise HTTPException(400, "situations 는 문자열 목록이어야 합니다.")
+    style = data.get("style", "") if isinstance(data.get("style", ""), str) else ""
     try:
-        return generate_prompt_pack(spec, character=character, notes=data.get("notes", ""))
+        return generate_prompt_pack(spec, character=character, situations=situations or None, style=style)
     except ValueError as e:
         raise HTTPException(422, str(e))
 
@@ -165,7 +201,9 @@ async def process_images_ep(
     cols: int = Form(0),
 ):
     _rate_limit(request, "process", max_requests=20)
-    spec = _spec_or_400(platform)
+    is_original = platform == "original"   # 리사이즈 없이 원본 크기 가공(배경제거/흰테두리 도구)
+    spec = None if is_original else _spec_or_400(platform)
+    cap = 60 if spec is None else spec.count
     if remove_bg not in ("auto", "on", "off"):
         remove_bg = "auto"
     outline_px = max(0, min(int(outline_px), 40))
@@ -174,9 +212,9 @@ async def process_images_ep(
     job = _JOBS.get(job_id) if job_id else None
     if job is None:
         job_id = uuid.uuid4().hex
-        job = {"platform": spec.key, "files": {}, "main_slot": main_slot, "ts": time.time()}
+        job = {"platform": platform, "files": {}, "main_slot": main_slot, "ts": time.time()}
         _JOBS[job_id] = job
-    elif job["platform"] != spec.key:
+    elif job["platform"] != platform:
         raise HTTPException(400, "job 의 플랫폼이 요청과 다릅니다.")
     job["main_slot"] = main_slot
     job["ts"] = time.time()
@@ -196,14 +234,14 @@ async def process_images_ep(
             except ValueError as e:
                 raise HTTPException(422, str(e))
             for cell in cells:
-                if base + len(jobs_in) >= spec.count:
+                if base + len(jobs_in) >= cap:
                     break
                 jobs_in.append((cell, base + len(jobs_in)))
         if not jobs_in:
             raise HTTPException(422, "시트에서 이모티콘을 찾지 못했습니다. 투명 배경/그리드를 확인하거나 행·열을 지정하세요.")
     else:
-        if len(files) > spec.count + 5:
-            raise HTTPException(400, f"이 유형은 최대 {spec.count}장까지입니다.")
+        if len(files) > cap + 5:
+            raise HTTPException(400, f"한 번에 최대 {cap}장까지입니다.")
         try:
             slot_list = json.loads(slots) if slots else list(range(len(files)))
         except json.JSONDecodeError:
@@ -221,20 +259,25 @@ async def process_images_ep(
     items = []
     for raw, slot in jobs_in:
         try:
-            png, filename, warns = process(raw, spec, slot, remove_bg, outline_px)
+            if spec is None:
+                png, filename, warns = process_original(raw, slot, remove_bg, outline_px)
+                w, h = Image.open(io.BytesIO(png)).size
+            else:
+                png, filename, warns = process(raw, spec, slot, remove_bg, outline_px)
+                w, h = spec.canvas
         except Exception:
             raise HTTPException(422, "이미지 처리에 실패했습니다.")
         job["files"][filename] = png
         items.append({
             "slot": slot,
             "filename": filename,
-            "width": spec.canvas[0],
-            "height": spec.canvas[1],
+            "width": w,
+            "height": h,
             "preview": "data:image/png;base64," + base64.b64encode(png).decode(),
             "warnings": warns,
         })
 
-    return {"job_id": job_id, "count_done": len(job["files"]), "count_needed": spec.count, "items": items}
+    return {"job_id": job_id, "count_done": len(job["files"]), "count_needed": cap, "items": items}
 
 
 # --- 4) ZIP 다운로드 ----------------------------------------------------------
@@ -244,15 +287,19 @@ async def download_zip_ep(job_id: str, main_slot: int | None = None):
     job = _JOBS.get(job_id)
     if not job or not job["files"]:
         raise HTTPException(404, "결과를 찾을 수 없거나 만료되었습니다.")
-    spec = get_spec(job["platform"])
-    ms = main_slot if main_slot is not None else job.get("main_slot", 0)
-    main_name = spec.naming.format(i=ms + 1)
-    main_source = job["files"].get(main_name)
-    zbytes = build_zip(spec, job["files"], main_source=main_source)
+    if job["platform"] == "original":
+        zbytes = build_zip(None, job["files"])
+        fname = "emoticons"
+    else:
+        spec = get_spec(job["platform"])
+        ms = main_slot if main_slot is not None else job.get("main_slot", 0)
+        main_source = job["files"].get(spec.naming.format(i=ms + 1))
+        zbytes = build_zip(spec, job["files"], main_source=main_source)
+        fname = spec.key
     return Response(
         content=zbytes,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{spec.key}_emoticons.zip"'},
+        headers={"Content-Disposition": f'attachment; filename="{fname}_emoticons.zip"'},
     )
 
 

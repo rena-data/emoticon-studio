@@ -106,6 +106,20 @@ def process(raw_bytes: bytes, spec: Spec, slot: int, remove_bg: str = "auto",
     return data, filename, w1 + w2
 
 
+def process_original(raw_bytes: bytes, slot: int, remove_bg: str = "auto",
+                     outline_px: int = 0) -> tuple[bytes, str, list[str]]:
+    """리사이즈 없이 원본 크기 유지 가공(배경제거/흰테두리 도구용). 트림된 콘텐츠 크기로 출력."""
+    img, warns = prepare(raw_bytes, remove_bg)
+    if outline_px:
+        pad = min(outline_px, 40) + 2  # 테두리가 잘리지 않게 여백 확보
+        canvas = Image.new("RGBA", (img.width + 2 * pad, img.height + 2 * pad), (0, 0, 0, 0))
+        canvas.paste(img, (pad, pad), img)
+        img = add_outline(canvas, outline_px)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", dpi=(72, 72))
+    return buf.getvalue(), f"{slot + 1:02d}.png", warns
+
+
 # --- 그리드 시트 분리 (여러 이모티콘이 한 장에) -------------------------------
 def _bands(mask: list[bool]) -> list[tuple[int, int]]:
     """True 가 연속된 구간 [(start,end), ...] 반환."""
@@ -189,8 +203,15 @@ def _checklist(spec: Spec, filenames: list[str], has_main: bool, has_tab: bool) 
     return "\n".join(lines)
 
 
-def build_zip(spec: Spec, files: dict[str, bytes], main_source: bytes | None = None) -> bytes:
-    """files: {파일명: 규격 PNG bytes}. main_source: 대표 슬롯 PNG(있으면 main/tab 파생)."""
+def build_zip(spec: Spec | None, files: dict[str, bytes], main_source: bytes | None = None) -> bytes:
+    """files: {파일명: PNG bytes}. spec=None 이면 원본 모드(대표/탭·체크리스트 없이 파일만)."""
+    if spec is None:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for name in sorted(files):
+                z.writestr(name, files[name])
+        return buf.getvalue()
+
     has_main = bool(spec.main and main_source)
     has_tab = bool(spec.tab and main_source)
     buf = io.BytesIO()
@@ -263,4 +284,15 @@ if __name__ == "__main__":
         assert "main.png" in names and "tab.png" in names
         assert any("체크리스트" in n for n in names)
         assert Image.open(io.BytesIO(z.read("main.png"))).size == spec.main
+
+    # 원본 모드: 리사이즈 없이 트림 크기 유지(+테두리만 여백 추가), spec 없는 ZIP
+    od, oname, _ = process_original(transparent_png, slot=2, remove_bg="off", outline_px=0)
+    oimg = Image.open(io.BytesIO(od))
+    assert oname == "03.png" and oimg.mode == "RGBA"
+    assert max(oimg.size) < 500, "원본 모드는 트림만 — 캔버스로 안 키움"
+    od2, _, _ = process_original(transparent_png, 0, "off", outline_px=6)
+    assert Image.open(io.BytesIO(od2)).size[0] > oimg.size[0], "테두리는 여백을 더한다"
+    zbytes2 = build_zip(None, {"01.png": od, "02.png": od2})
+    with zipfile.ZipFile(io.BytesIO(zbytes2)) as z:
+        assert set(z.namelist()) == {"01.png", "02.png"}  # 원본 모드: 파일만
     print("images self-check OK")
