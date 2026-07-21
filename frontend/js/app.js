@@ -76,7 +76,7 @@ qsa(document, ".nav-item").forEach((btn) => btn.addEventListener("click", () => 
 // ============================================================================
 // CREATE — 스케치로 세트 만들기 (위저드)
 // ============================================================================
-const CS = { sketchFile: null, pack: null, jobId: "", bgMode: "checker", mainSlot: 0, doneSlots: new Set(), theme: "basic", persona: "", style: "" };
+const CS = { sketchFile: null, pack: null, jobId: "", bgMode: "checker", mainSlot: 0, doneSlots: new Set(), theme: "basic", persona: "", style: "", props: [] };
 const createPlatform = () => document.querySelector('input[name="platform"]:checked').value;
 
 wireDropzone($("sketchZone"), $("sketchInput"), (files) => {
@@ -161,6 +161,25 @@ $("reshuffleBtn").addEventListener("click", loadSituations);
   } catch { /* 화풍 로드 실패해도 상황 입력은 가능 */ }
 })();
 
+// 의상/소품 칩 (복수 선택) — 바꾸면 프롬프트·삼면도 재생성
+qsa($("propChips"), "button").forEach((b) => b.addEventListener("click", () => {
+  b.classList.toggle("active");
+  CS.props = qsa($("propChips"), "button.active").map((x) => x.dataset.en);
+  if (CS.pack) $("buildPromptsBtn").click();
+}));
+
+// 가이드 탭: 예상 수익 시뮬레이터
+(function () {
+  const p = $("calcPrice"), q = $("calcQty"), f = $("calcFee"), out = $("calcNet");
+  if (!p || !out) return;
+  const calc = () => {
+    const net = Math.max(0, (+p.value || 0) * (+q.value || 0) * (1 - (+f.value || 0) / 100));
+    out.textContent = Math.round(net).toLocaleString("ko-KR") + "원";
+  };
+  [p, q, f].forEach((el) => el.addEventListener("input", calc));
+  calc();
+})();
+
 $("buildPromptsBtn").addEventListener("click", async () => {
   let character;
   try { character = JSON.parse($("charJson").value); }
@@ -171,7 +190,7 @@ $("buildPromptsBtn").addEventListener("click", async () => {
   try {
     const res = await fetch("/api/prompts", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ platform: CS.pack.platform, character, situations, style: CS.style || "" }),
+      body: JSON.stringify({ platform: CS.pack.platform, character, situations, style: CS.style || "", props: CS.props }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "생성 실패");

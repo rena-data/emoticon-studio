@@ -80,6 +80,22 @@
           <label class="field-label">🎨 화풍 <span class="hint">원하는 그림체를 고르면 프롬프트·삼면도의 아트 스타일이 그 화풍으로 바뀝니다.</span></label>
           <div class="theme-selects"><select id="styleSelect" aria-label="화풍"></select></div>
 
+          <label class="field-label">🎁 의상 · 소품 <span class="hint">세트 전체에 공통으로 씌울 소품 (여러 개 선택 가능, 없어도 됨)</span></label>
+          <div class="prop-chips" id="propChips">
+            <button data-en="a santa hat">산타모자</button>
+            <button data-en="a small golden crown">왕관</button>
+            <button data-en="heart-shaped glasses">하트 안경</button>
+            <button data-en="a cute ribbon">리본</button>
+            <button data-en="a warm scarf">목도리</button>
+            <button data-en="holding a single flower">꽃 한 송이</button>
+            <button data-en="holding a coffee cup">커피</button>
+            <button data-en="holding a balloon">풍선</button>
+            <button data-en="wrapped in a cozy blanket">담요</button>
+            <button data-en="a party hat">파티모자</button>
+            <button data-en="small floating hearts around">하트 뿅</button>
+            <button data-en="sparkles around">반짝이</button>
+          </div>
+
           <div class="ref-sheet">
             <div class="ref-head"><span class="ref-badge">STEP 1</span> <b>캐릭터 기준 시트(삼면도) 먼저 만들기</b>
               <span class="hint">이 시트를 각 이모티콘 생성 때 첨부하면 캐릭터가 안 흔들려요 (일관성 ↑)</span></div>
@@ -191,7 +207,7 @@
         <div class="step"><span class="step-n">2</span><div class="step-body">
           <h4>출력 설정</h4>
           <div class="opts">
-            <label>규격 <select class="opt-platform"><option value="naver_ogq">네이버 OGQ 740×640</option><option value="kakao_static">카톡 고정콘 360×360</option><option value="mini_static">카톡 미니콘 180×180</option></select></label>
+            <label>규격 <select class="opt-platform"><option value="naver_ogq">네이버 OGQ 740×640</option><option value="kakao_static">카톡 고정콘 360×360</option><option value="mini_static">카톡 미니콘 180×180</option><option value="telegram">텔레그램 512×512</option><option value="slack">슬랙 128×128</option></select></label>
             <label>배경 제거 <select class="opt-removebg"><option value="auto">자동</option><option value="on">항상</option><option value="off">안 함</option></select></label>
             <label>흰 테두리 <input type="range" class="opt-outline" min="0" max="20" value="0" /> <b class="opt-outline-val">0</b>px</label>
             <span class="grid-in">그리드 <input type="number" class="opt-rows" min="0" max="12" placeholder="행" />×<input type="number" class="opt-cols" min="0" max="12" placeholder="열" /> <small>(비우면 자동 감지)</small></span>
@@ -306,7 +322,7 @@
         <div class="step"><span class="step-n">2</span><div class="step-body">
           <h4>출력 설정</h4>
           <div class="opts">
-            <label>규격 <select class="opt-platform"><option value="naver_ogq">네이버 OGQ 740×640</option><option value="kakao_static">카톡 고정콘 360×360</option><option value="mini_static">카톡 미니콘 180×180</option></select></label>
+            <label>규격 <select class="opt-platform"><option value="naver_ogq">네이버 OGQ 740×640</option><option value="kakao_static">카톡 고정콘 360×360</option><option value="mini_static">카톡 미니콘 180×180</option><option value="telegram">텔레그램 512×512</option><option value="slack">슬랙 128×128</option></select></label>
             <label>배경 제거 <select class="opt-removebg"><option value="auto">자동</option><option value="on">항상</option><option value="off">안 함</option></select></label>
             <label>흰 테두리 <input type="range" class="opt-outline" min="0" max="20" value="0" /> <b class="opt-outline-val">0</b>px</label>
           </div>
@@ -341,7 +357,7 @@
       <div class="panel"><div class="panel-body">
         <div class="opts">
           <label>검사 규격
-            <select id="chkPlatform"><option value="naver_ogq">네이버 OGQ 740×640</option><option value="kakao_static">카톡 고정콘 360×360</option><option value="mini_static">카톡 미니콘 180×180</option></select>
+            <select id="chkPlatform"><option value="naver_ogq">네이버 OGQ 740×640</option><option value="kakao_static">카톡 고정콘 360×360</option><option value="mini_static">카톡 미니콘 180×180</option><option value="telegram">텔레그램 512×512</option><option value="slack">슬랙 128×128</option></select>
           </label>
         </div>
         <div class="dropzone" id="chkZone"><input type="file" id="chkInput" accept="image/png,image/jpeg,image/webp" multiple hidden />
@@ -449,7 +465,34 @@
           </div>
         </div>
 
-        <p class="hint" style="margin-top:20px">※ 링크·규격은 각 플랫폼 사정으로 바뀔 수 있어요. 제출 전 공식 페이지에서 최종 확인하세요.</p>
+        <div class="guide-group">
+          <h3>💰 예상 수익 시뮬레이터</h3>
+          <p class="g-desc">판매가·판매량을 넣으면 대략적인 순수익을 계산합니다. <b>수수료·정산은 플랫폼·시점에 따라 달라 실제와 차이가 있어요(대략치).</b></p>
+          <div class="calc">
+            <label>판매가(원) <input type="number" id="calcPrice" value="2500" min="0" /></label>
+            <label>예상 판매량(개) <input type="number" id="calcQty" value="500" min="0" /></label>
+            <label>플랫폼 수수료(%) <input type="number" id="calcFee" value="50" min="0" max="100" /></label>
+            <div class="calc-out">예상 순수익 <b id="calcNet">–</b> <span class="hint">= 판매가 × 판매량 × (1 − 수수료%)</span></div>
+          </div>
+        </div>
+
+        <div class="guide-group">
+          <h3>✅ 제출 전 체크리스트 &amp; 승인 팁</h3>
+          <p class="g-desc">반려를 줄이는 기본기. 각 플랫폼 공식 가이드가 최종 기준입니다.</p>
+          <div class="tip-cols">
+            <div class="tip-card"><b>📐 규격</b><ul><li>크기·투명 배경·개수·용량 정확히 — <b>검수 탭</b>에서 확인</li><li>OGQ 24·740×640 / 카톡 32·360×360 / 미니 42·180×180</li></ul></div>
+            <div class="tip-card"><b>🎯 콘셉트</b><ul><li>타깃을 좁혀라 — "야근 직장인 고양이"처럼</li><li>실사용 표현(고마워·ㅇㅋ·ㅠㅠ) 위주로</li></ul></div>
+            <div class="tip-card"><b>🎨 통일성</b><ul><li>같은 캐릭터로 보이게 — 색·비율·화풍 일관(<b>삼면도</b> 활용)</li><li>표정마다 개성 살리기</li></ul></div>
+            <div class="tip-card"><b>🚀 전략</b><ul><li>진입장벽 낮은 <b>OGQ 먼저 → 카카오 도전</b></li><li>첫 탈락은 기본 · 재도전 · 라인업 누적</li><li>심사는 보통 2~4주</li></ul></div>
+          </div>
+        </div>
+
+        <div class="guide-group notice">
+          <h3>⚠️ 저작권 · 리디자인 안내</h3>
+          <p class="g-desc">AI 생성 결과는 <b>참고·초안</b>으로 쓰고, 직접 손질하거나 다듬어 <b>본인 창작물</b>로 완성하는 걸 권장합니다. 플랫폼 심사도 순수 창작·독창성을 봅니다. 유명 캐릭터·저작물을 모방하면 반려되거나 법적 문제가 될 수 있어요.</p>
+        </div>
+
+        <p class="hint" style="margin-top:20px">※ 링크·규격·수수료는 각 플랫폼 사정으로 바뀔 수 있어요. 제출 전 공식 페이지에서 최종 확인하세요.</p>
       </div>
     </section>
 

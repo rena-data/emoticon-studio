@@ -97,6 +97,11 @@ body {
 .theme-selects select:focus { border-color: var(--accent); outline: none; }
 .theme-selects select:disabled { opacity: .5; cursor: not-allowed; }
 .sel-arrow { color: var(--faint); font-size: 1.2rem; }
+.prop-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
+.prop-chips button { border: 1.5px solid var(--line); background: var(--card); color: var(--ink); border-radius: 20px; padding: 6px 13px; font-size: .86rem; cursor: pointer; transition: .12s; }
+.prop-chips button:hover { background: #f4f5f7; }
+.prop-chips button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+:root[data-theme="dark"] .prop-chips button:hover { background: #242a35; }
 
 /* folds / fields */
 .fold summary, .guide summary { cursor: pointer; font-weight: 600; font-size: .9rem; color: var(--muted); margin: 6px 0; }
@@ -269,6 +274,19 @@ body {
 .lc-tag.reg { background: #e7f6ee; color: #0f9d58; }
 .lc-tag.shop { background: #eef0fe; color: var(--accent-ink); }
 .lc-tag.guide { background: #fff3e6; color: #e8590c; }
+/* 수익 계산기 · 팁 카드 · 안내 */
+.calc { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.calc label { display: flex; flex-direction: column; font-size: .8rem; color: var(--muted); gap: 4px; }
+.calc input { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-size: .9rem; width: 130px; background: var(--card); color: var(--ink); }
+.calc-out { flex-basis: 100%; margin-top: 6px; font-size: .95rem; }
+.calc-out b { color: var(--ok); font-size: 1.25rem; margin: 0 4px; }
+.tip-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.tip-card { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--card); }
+.tip-card b { display: block; margin-bottom: 6px; }
+.tip-card ul { margin: 0; padding-left: 18px; }
+.tip-card li { font-size: .84rem; margin: 5px 0; color: var(--muted); }
+.guide-group.notice { border: 1px solid #f3d09a; background: #fff8ec; border-radius: 12px; padding: 12px 18px; }
+:root[data-theme="dark"] .guide-group.notice { background: #2a2213; border-color: #4a3a1c; }
 
 /* ===== dark mode ===== */
 :root[data-theme="dark"] {

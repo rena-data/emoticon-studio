@@ -174,7 +174,7 @@ def _art_line(character: dict, style: str = "") -> str:
             f"{character.get('shading', 'flat, no shading')}, {character.get('shape_language', 'rounded soft shapes')}.")
 
 
-def build_one_prompt(character: dict, item: dict, spec: Spec, style: str = "") -> str:
+def build_one_prompt(character: dict, item: dict, spec: Spec, style: str = "", props=None) -> str:
     """캐릭터 DNA + 표정/메시지 1개 + 플랫폼 → 무료 웹에 붙여넣을 영어 이미지 프롬프트."""
     w, h = spec.canvas
     caption = item.get("text", "")
@@ -191,6 +191,8 @@ def build_one_prompt(character: dict, item: dict, spec: Spec, style: str = "") -
     ]
     if character.get("accessories"):
         parts.append(f"- Always wears: {_join(character.get('accessories'))}.")
+    if props:
+        parts.append(f"- Costume / props for this whole set (always present): {_join(props)}.")
     if character.get("consistency_anchors"):
         parts.append(f"- Never change: {_join(character.get('consistency_anchors'))}.")
 
@@ -221,7 +223,7 @@ def build_one_prompt(character: dict, item: dict, spec: Spec, style: str = "") -
     return "\n".join(parts)
 
 
-def build_reference_prompt(character: dict, style: str = "") -> str:
+def build_reference_prompt(character: dict, style: str = "", props=None) -> str:
     """캐릭터 기준 시트(삼면도) 프롬프트 — 무료 웹에서 먼저 만들어 매 생성에 레퍼런스로 첨부하면 일관성↑."""
     parts = [
         f"Create a CHARACTER REFERENCE SHEET (model sheet / turnaround) of ONE {character.get('species_type', 'character')} — "
@@ -238,6 +240,8 @@ def build_reference_prompt(character: dict, style: str = "") -> str:
     ]
     if character.get("accessories"):
         parts.append(f"- Always wears: {_join(character.get('accessories'))}.")
+    if props:
+        parts.append(f"- Costume / props (always present): {_join(props)}.")
     parts += [
         "",
         "FORMAT: fully transparent background (PNG alpha) or flat plain white; clean flat lighting; "
@@ -247,14 +251,14 @@ def build_reference_prompt(character: dict, style: str = "") -> str:
     return "\n".join(parts)
 
 
-def build_prompts(character: dict, spec: Spec, style: str = "") -> list[dict]:
+def build_prompts(character: dict, spec: Spec, style: str = "", props=None) -> list[dict]:
     out = []
     for i, item in enumerate(TAXONOMY[: spec.count], start=1):
         out.append({
             "id": i,
             "expression": item["label"],
             "message": item.get("text", ""),
-            "prompt_text": build_one_prompt(character, item, spec, style),
+            "prompt_text": build_one_prompt(character, item, spec, style, props),
         })
     return out
 
@@ -310,7 +314,7 @@ def _parse_situation(line: str) -> dict:
     return {"label": label, "expr": label, "action": "", "text": text}
 
 
-def build_prompts_from_situations(character: dict, spec: Spec, situations: list[str], style: str = "") -> list[dict]:
+def build_prompts_from_situations(character: dict, spec: Spec, situations: list[str], style: str = "", props=None) -> list[dict]:
     """유저가 직접 입력한 상황 목록 → 프롬프트. 개수는 유저가 정한 만큼."""
     out = []
     for i, raw in enumerate([s for s in situations if s.strip()], start=1):
@@ -319,25 +323,25 @@ def build_prompts_from_situations(character: dict, spec: Spec, situations: list[
             "id": i,
             "expression": item["label"],
             "message": item["text"],
-            "prompt_text": build_one_prompt(character, item, spec, style),
+            "prompt_text": build_one_prompt(character, item, spec, style, props),
         })
     return out
 
 
 # --- 생성 프로바이더 심 (유일한 경계) -----------------------------------------
-def _prompt_export(spec: Spec, sketch, character, situations, style) -> dict:
+def _prompt_export(spec: Spec, sketch, character, situations, style, props) -> dict:
     if character is None:
         if sketch is None:
             raise ValueError("스케치 또는 캐릭터 정보가 필요합니다.")
         character = analyze_sketch(sketch)
-    prompts = (build_prompts_from_situations(character, spec, situations, style) if situations
-               else build_prompts(character, spec, style))
+    prompts = (build_prompts_from_situations(character, spec, situations, style, props) if situations
+               else build_prompts(character, spec, style, props))
     return {
         "platform": spec.key,
         "count": spec.count,                      # 플랫폼 필요 개수(가이드용)
         "character": character,
         "spec_sheet": spec_sheet(spec),
-        "reference_prompt": build_reference_prompt(character, style),  # 삼면도 기준 시트 프롬프트
+        "reference_prompt": build_reference_prompt(character, style, props),  # 삼면도 기준 시트 프롬프트
         "prompts": prompts,
     }
 
@@ -347,18 +351,19 @@ _PROVIDERS = {"prompt_export": _prompt_export}
 
 
 def generate_prompt_pack(spec: Spec, sketch=None, character: dict | None = None,
-                         situations: list[str] | None = None, style: str = "") -> dict:
+                         situations: list[str] | None = None, style: str = "", props=None) -> dict:
     """유일한 경계. {platform, count, character, spec_sheet, reference_prompt, prompts} 반환.
     - sketch 주어짐 → 비전으로 캐릭터 추출 후 프롬프트 작성.
     - character 주어짐 → 비전 생략, 프롬프트만 재작성(무비용).
     - situations 주어짐 → 고정 택소노미 대신 유저 입력 상황으로 프롬프트 작성.
     - style 주어짐 → 화풍 프리셋으로 아트 스타일 구절 대체.
+    - props 주어짐 → 세트 전체 공통 의상/소품(영어 구절 리스트)을 프롬프트·삼면도에 추가.
     """
     provider = os.getenv("GENERATION_PROVIDER", "prompt_export")
     fn = _PROVIDERS.get(provider)
     if fn is None:
         raise ValueError(f"알 수 없는 생성 프로바이더: {provider}")
-    return fn(spec, sketch, character, situations, style)
+    return fn(spec, sketch, character, situations, style, props)
 
 
 if __name__ == "__main__":
@@ -389,12 +394,12 @@ if __name__ == "__main__":
         capped = [p for p in prompts if p["message"]]
         assert capped and capped[0]["message"] in capped[0]["prompt_text"]
     # 프로바이더 심: character 경로(무API)
-    pack = _prompt_export(get_spec("mini_static"), None, fake, None, "")
+    pack = _prompt_export(get_spec("mini_static"), None, fake, None, "", None)
     assert pack["count"] == 42 and len(pack["prompts"]) == 42
     # 삼면도 레퍼런스 프롬프트 — hex 색·특징 포함
     assert "REFERENCE SHEET" in pack["reference_prompt"] and "#FFF3E0" in pack["reference_prompt"]
     # 화풍 프리셋 — 지정 시 프롬프트·삼면도의 아트스타일 구절이 대체됨
-    styled = _prompt_export(get_spec("kakao_static"), None, fake, None, "pixel")
+    styled = _prompt_export(get_spec("kakao_static"), None, fake, None, "pixel", None)
     assert "pixel-art" in styled["prompts"][0]["prompt_text"]
     assert "pixel-art" in styled["reference_prompt"]
     assert "flat 2D kawaii" not in styled["prompts"][0]["prompt_text"]  # 원본 화풍 대체됨
@@ -407,8 +412,11 @@ if __name__ == "__main__":
     assert sp[1]["message"] == "축하해!" and sp[1]["expression"] == "축하하기"
     assert "축하해!" in sp[1]["prompt_text"]
     assert sp[0]["message"] == "" and "커피" in sp[0]["prompt_text"]
-    pack2 = _prompt_export(get_spec("naver_ogq"), None, fake, sits, "")
+    pack2 = _prompt_export(get_spec("naver_ogq"), None, fake, sits, "", None)
     assert len(pack2["prompts"]) == 3  # 상황 개수만큼
+    # 의상/소품 — 지정 시 프롬프트·삼면도에 착용 구절이 들어감
+    pk = _prompt_export(get_spec("kakao_static"), None, fake, None, "", ["a santa hat", "a scarf"])
+    assert "a santa hat" in pk["prompts"][0]["prompt_text"] and "a santa hat" in pk["reference_prompt"]
 
     # 테마 풀 샘플링
     for th in ("basic", "daily", "love", "couple", "family", "work", "social"):

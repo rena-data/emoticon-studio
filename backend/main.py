@@ -179,8 +179,12 @@ async def prompts_ep(request: Request, data: dict):
     if situations is not None and not isinstance(situations, list):
         raise HTTPException(400, "situations 는 문자열 목록이어야 합니다.")
     style = data.get("style", "") if isinstance(data.get("style", ""), str) else ""
+    props = data.get("props")
+    if not isinstance(props, list):
+        props = None
     try:
-        return generate_prompt_pack(spec, character=character, situations=situations or None, style=style)
+        return generate_prompt_pack(spec, character=character, situations=situations or None,
+                                    style=style, props=props or None)
     except ValueError as e:
         raise HTTPException(422, str(e))
 

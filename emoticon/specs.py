@@ -46,6 +46,14 @@ PLATFORMS: dict[str, Spec] = {
         key="mini_static", label="카카오 미니 이모티콘", count=42, canvas=(180, 180),
         notes="PNG·투명 배경·72dpi·RGB. 제안 단계에서 대표/탭 이미지 제출 없음.",
     ),
+    "telegram": Spec(
+        key="telegram", label="텔레그램 스티커", count=8, canvas=(512, 512), max_bytes=512 * 1024,
+        notes="512×512 PNG(투명)·장당 512KB 이하. 세트 크기 자유(기본 8장).",
+    ),
+    "slack": Spec(
+        key="slack", label="슬랙 이모지", count=12, canvas=(128, 128), max_bytes=128 * 1024,
+        notes="128×128 PNG(투명)·장당 128KB 이하. 개별 커스텀 이모지.",
+    ),
 }
 
 
@@ -78,10 +86,11 @@ def spec_sheet(spec: Spec) -> dict:
 
 if __name__ == "__main__":
     # 무결성 자체검증 — 규격이 깨지면 여기서 걸린다
-    assert set(PLATFORMS) == {"naver_ogq", "kakao_static", "mini_static"}
+    assert {"naver_ogq", "kakao_static", "mini_static", "telegram", "slack"} <= set(PLATFORMS)
     assert PLATFORMS["naver_ogq"].count == 24 and PLATFORMS["naver_ogq"].canvas == (740, 640)
     assert PLATFORMS["kakao_static"].count == 32 and PLATFORMS["kakao_static"].canvas == (360, 360)
     assert PLATFORMS["mini_static"].count == 42 and PLATFORMS["mini_static"].canvas == (180, 180)
+    assert PLATFORMS["telegram"].canvas == (512, 512) and PLATFORMS["slack"].canvas == (128, 128)
     assert PLATFORMS["naver_ogq"].main == (240, 240) and PLATFORMS["naver_ogq"].tab == (96, 74)
     assert PLATFORMS["kakao_static"].main is None and PLATFORMS["mini_static"].tab is None
     for s in PLATFORMS.values():
