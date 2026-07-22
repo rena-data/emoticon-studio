@@ -266,11 +266,7 @@ async def situations_ep(theme: str = "basic", count: int = 24, persona: str = ""
 async def analyze_sketch_ep(request: Request, file: UploadFile = File(...), platform: str = Form(...), style: str = Form("")):
     _rate_limit(request, "analyze", max_requests=10)
     spec = _spec_or_400(platform)
-    if file.content_type not in _VALID_IMAGE_TYPES:
-        raise HTTPException(400, "지원하지 않는 이미지 형식입니다. (JPEG/PNG/WEBP)")
-    contents = await file.read()
-    if len(contents) > _MAX_UPLOAD:
-        raise HTTPException(400, "파일 크기가 10MB를 초과합니다.")
+    contents = await _read_image(file)
     try:
         image = Image.open(io.BytesIO(contents))
         return generate_prompt_pack(spec, sketch=image, style=style)
@@ -477,11 +473,7 @@ async def process_images_ep(
     if mode == "sheet":
         base = len(job["files"])  # 여러 시트 업로드 시 이어서 번호
         for f in files:
-            if f.content_type not in _VALID_IMAGE_TYPES:
-                raise HTTPException(400, f"지원하지 않는 형식: {f.filename}")
-            raw = await f.read()
-            if len(raw) > _MAX_UPLOAD:
-                raise HTTPException(400, f"파일 크기 초과(10MB): {f.filename}")
+            raw = await _read_image(f, f.filename)
             try:
                 cells = split_sheet(raw, rows or None, cols or None)
             except ValueError as e:
@@ -502,11 +494,7 @@ async def process_images_ep(
         if len(slot_list) != len(files):
             raise HTTPException(400, "slots 개수가 파일 개수와 다릅니다.")
         for f, slot in zip(files, slot_list):
-            if f.content_type not in _VALID_IMAGE_TYPES:
-                raise HTTPException(400, f"지원하지 않는 형식: {f.filename}")
-            raw = await f.read()
-            if len(raw) > _MAX_UPLOAD:
-                raise HTTPException(400, f"파일 크기 초과(10MB): {f.filename}")
+            raw = await _read_image(f, f.filename)
             jobs_in.append((raw, int(slot)))
 
     items = []
