@@ -3,8 +3,35 @@
 const $ = (id) => document.getElementById(id);
 const qs = (el, sel) => el.querySelector(sel);
 const qsa = (el, sel) => [...el.querySelectorAll(sel)];
+const esc = (s) => { const d = document.createElement("div"); d.textContent = s == null ? "" : s; return d.innerHTML; };  // HTML 이스케이프
 
 function setStatus(el, msg, cls = "") { el.textContent = msg; el.className = "status" + (cls ? " " + cls : ""); }
+
+// 클립보드 복사 + 버튼 피드백(성공/실패 문구 → ms 후 원복). 전 뷰 공용.
+async function copyToBtn(btn, text, { done = "복사됨!", back = "복사", ms = 1200 } = {}) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { btn.textContent = "복사 실패"; return; }
+  btn.textContent = done; setTimeout(() => (btn.textContent = back), ms);
+}
+
+// JSON POST → 파싱된 응답. !ok 면 detail(또는 errMsg)로 throw. 4개 뷰 공용.
+async function postJSON(url, body, errMsg = "요청 실패") {
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || errMsg);
+  return data;
+}
+
+// ZIP 다운로드로 이동(빈 jobId 무시). extra 는 "&main_slot=…" 같은 추가 쿼리.
+const dlZip = (jobId, extra = "") => { if (jobId) window.location.href = `/api/download-zip?job_id=${encodeURIComponent(jobId)}${extra}`; };
+
+function dataUrlToFile(dataUrl, name) {  // "data:image/png;base64,…" → File (CSP-safe, fetch 미사용)
+  const comma = dataUrl.indexOf(","), meta = dataUrl.slice(0, comma), b64 = dataUrl.slice(comma + 1);
+  const mime = (/:(.*?);/.exec(meta) || [])[1] || "image/png";
+  const bin = atob(b64), arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new File([arr], name, { type: mime });
+}
 
 function wireDropzone(zone, input, onFiles) {
   zone.addEventListener("click", () => input.click());
@@ -65,12 +92,27 @@ function applyBg(grid, bg) { qsa(grid, ".cell").forEach((c) => { c.classList.rem
 })();
 
 // --- 사이드바 라우팅 ---------------------------------------------------------
-qsa(document, ".nav-item").forEach((btn) => btn.addEventListener("click", () => {
-  qsa(document, ".nav-item").forEach((b) => b.classList.remove("active"));
-  btn.classList.add("active");
+function showView(name) {  // nav-item 없는 뷰(약관 등)도 표시 가능
+  const view = $("view-" + name);
+  if (!view) return;
+  qsa(document, ".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   qsa(document, ".view").forEach((v) => v.classList.add("hidden"));
-  $("view-" + btn.dataset.view).classList.remove("hidden");
+  view.classList.remove("hidden");
   window.scrollTo(0, 0);
+}
+qsa(document, ".nav-item").forEach((btn) => btn.addEventListener("click", () => showView(btn.dataset.view)));
+// 홈·푸터·템플릿 등에서 다른 화면으로 이동
+// data-goto="create" | 선택적 data-scroll="anchorId" | 선택적 data-platform="kakao_static"(제작 플랫폼 미리 선택)
+qsa(document, "[data-goto]").forEach((b) => b.addEventListener("click", () => {
+  if (b.dataset.platform) {
+    const r = document.querySelector(`input[name="platform"][value="${b.dataset.platform}"]`);
+    if (r) { r.checked = true; r.dispatchEvent(new Event("change")); }
+  }
+  showView(b.dataset.goto);
+  if (b.dataset.scroll) {
+    const target = document.getElementById(b.dataset.scroll);
+    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 }));
 
 // ============================================================================
@@ -151,33 +193,89 @@ async function onMajorChange() {
 })();
 $("reshuffleBtn").addEventListener("click", loadSituations);
 
-// 화풍(아트 스타일) 프리셋 드롭다운 — 바꾸면 프롬프트·삼면도 재생성
-(async () => {
-  try {
-    const styles = await (await fetch("/api/styles")).json();
-    const sel = $("styleSelect");
-    Object.entries(styles).forEach(([k, label]) => { const o = document.createElement("option"); o.value = k; o.textContent = label; sel.appendChild(o); });
-    sel.addEventListener("change", () => { CS.style = sel.value; if (CS.pack) $("buildPromptsBtn").click(); });
-  } catch { /* 화풍 로드 실패해도 상황 입력은 가능 */ }
+// 화풍(이모티콘용 심플 프리셋) 카드 — 바꾸면 프롬프트·삼면도 재생성 (예술 화풍 제외)
+(function () {
+  const cards = $("createStyleCards");
+  if (!cards) return;
+  qsa(cards, ".style-card").forEach((c) => c.addEventListener("click", () => {
+    qsa(cards, ".style-card").forEach((x) => x.classList.remove("active"));
+    c.classList.add("active");
+    CS.style = c.dataset.style;
+    if (CS.pack) $("buildPromptsBtn").click();
+  }));
 })();
 
-// 의상/소품 칩 (복수 선택) — 바꾸면 프롬프트·삼면도 재생성
-qsa($("propChips"), "button").forEach((b) => b.addEventListener("click", () => {
-  b.classList.toggle("active");
-  CS.props = qsa($("propChips"), "button.active").map((x) => x.dataset.en);
-  if (CS.pack) $("buildPromptsBtn").click();
-}));
-
-// 가이드 탭: 예상 수익 시뮬레이터
+// 의상/소품 칩 (복수 선택) — 위임으로 처리(동적으로 추가된 커스텀 칩도 동작)
 (function () {
-  const p = $("calcPrice"), q = $("calcQty"), f = $("calcFee"), out = $("calcNet");
-  if (!p || !out) return;
+  const chips = $("propChips");
+  const syncProps = () => {
+    CS.props = qsa(chips, "button[data-en].active").map((x) => x.dataset.en);
+    if (CS.pack) $("buildPromptsBtn").click();
+  };
+  chips.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-en]");
+    if (!b) return;
+    b.classList.toggle("active");
+    syncProps();
+  });
+  // "직접 기재" — 입력값을 활성 소품 칩으로 추가 (프리셋 칩 뒤에)
+  const input = $("propCustomInput");
+  const addCustom = () => {
+    const t = input.value.trim();
+    if (!t) return;
+    const b = document.createElement("button");
+    b.type = "button"; b.dataset.en = t; b.textContent = t; b.classList.add("active");
+    chips.appendChild(b);
+    input.value = ""; syncProps();
+  };
+  $("propCustomAdd").addEventListener("click", addCustom);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addCustom(); } });
+})();
+
+// 정보 탭: 예상 수익 시뮬레이터 (매출→수수료 차감→순수익 분해 + 플랫폼 배분율 프리셋)
+(function () {
+  const p = $("calcPrice"), q = $("calcQty"), f = $("calcFee");
+  const gross = $("calcGross"), cut = $("calcCut"), net = $("calcNet");
+  if (!p || !net) return;
+  const won = (n) => Math.round(n).toLocaleString("ko-KR") + "원";
   const calc = () => {
-    const net = Math.max(0, (+p.value || 0) * (+q.value || 0) * (1 - (+f.value || 0) / 100));
-    out.textContent = Math.round(net).toLocaleString("ko-KR") + "원";
+    const g = Math.max(0, (+p.value || 0) * (+q.value || 0));
+    const share = Math.min(100, Math.max(0, +f.value || 0)) / 100;
+    const n = g * share;
+    gross.textContent = won(g);
+    cut.textContent = "−" + won(g - n);
+    net.textContent = won(n);
   };
   [p, q, f].forEach((el) => el.addEventListener("input", calc));
+  qsa($("platPreset"), ".pp").forEach((b) => b.addEventListener("click", () => {
+    f.value = b.dataset.share;
+    qsa($("platPreset"), ".pp").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    calc();
+  }));
   calc();
+})();
+
+// 가이드 탭: 플랫폼별 필터
+(function () {
+  const bar = $("platFilter"), body = $("guideBody");
+  if (!bar || !body) return;
+  const apply = (plat) => {
+    qsa(body, ".link-card").forEach((c) => {
+      const p = c.querySelector(".lc-plat")?.textContent.trim() || "";
+      c.style.display = plat === "전체" || p === plat ? "" : "none";
+    });
+    // 링크카드가 있는 그룹만, 보이는 카드 없으면 그룹째 숨김
+    qsa(body, ".guide-group").forEach((g) => {
+      const cards = qsa(g, ".link-card");
+      if (cards.length) g.style.display = cards.some((c) => c.style.display !== "none") ? "" : "none";
+    });
+  };
+  qsa(bar, ".pf").forEach((btn) => btn.addEventListener("click", () => {
+    qsa(bar, ".pf").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    apply(btn.dataset.plat);
+  }));
 })();
 
 $("buildPromptsBtn").addEventListener("click", async () => {
@@ -188,12 +286,8 @@ $("buildPromptsBtn").addEventListener("click", async () => {
   if (!situations.length) { setStatus($("analyzeStatus"), "⚠️ 상황을 한 줄 이상 입력하세요.", "err"); return; }
   const btn = $("buildPromptsBtn"); btn.disabled = true; btn.textContent = "만드는 중…";
   try {
-    const res = await fetch("/api/prompts", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ platform: CS.pack.platform, character, situations, style: CS.style || "", props: CS.props }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "생성 실패");
+    const data = await postJSON("/api/prompts",
+      { platform: CS.pack.platform, character, situations, style: CS.style || "", props: CS.props }, "생성 실패");
     CS.pack = data; renderPrompts(data.prompts);
     $("refPromptText").textContent = data.reference_prompt || "";  // 캐릭터 수정 시 삼면도도 갱신
   } catch (e) { setStatus($("analyzeStatus"), "⚠️ " + e.message, "err"); }
@@ -211,27 +305,20 @@ function renderPrompts(prompts) {
       `<button class="btn copy">복사</button></div><div class="p-text"></div>`;
     li.querySelector(".p-text").textContent = p.prompt_text;
     li.querySelector(".p-head").addEventListener("click", (ev) => { if (!ev.target.classList.contains("copy")) li.classList.toggle("open"); });
-    li.querySelector(".copy").addEventListener("click", async () => {
-      await navigator.clipboard.writeText(p.prompt_text);
-      const b = li.querySelector(".copy"); b.textContent = "복사됨!"; setTimeout(() => (b.textContent = "복사"), 1200);
-    });
+    li.querySelector(".copy").addEventListener("click", (e) => copyToBtn(e.currentTarget, p.prompt_text));
     list.appendChild(li);
   });
 }
 function promptsText() {
   return CS.pack.prompts.map((p) => `### ${String(p.id).padStart(2, "0")} ${p.expression}${p.message ? " 「" + p.message + "」" : ""}\n${p.prompt_text}`).join("\n\n");
 }
-$("copyRefBtn").addEventListener("click", async () => {
+$("copyRefBtn").addEventListener("click", (e) => {
   if (!CS.pack) return;
-  await navigator.clipboard.writeText(CS.pack.reference_prompt || "");
-  $("copyRefBtn").textContent = "✅ 복사됨! 무료 웹에 붙여넣어 삼면도부터";
-  setTimeout(() => ($("copyRefBtn").textContent = "📋 삼면도 프롬프트 복사"), 1800);
+  copyToBtn(e.currentTarget, CS.pack.reference_prompt || "", { done: "✅ 복사됨! 무료 웹에 붙여넣어 삼면도부터", back: "📋 삼면도 프롬프트 복사", ms: 1800 });
 });
 
-$("copyAllBtn").addEventListener("click", async () => {
-  await navigator.clipboard.writeText(promptsText());
-  $("copyAllBtn").textContent = "✅ 복사됨!"; setTimeout(() => ($("copyAllBtn").textContent = "📋 전체 복사"), 1400);
-});
+$("copyAllBtn").addEventListener("click", (e) =>
+  copyToBtn(e.currentTarget, promptsText(), { done: "✅ 복사됨!", back: "📋 전체 복사", ms: 1400 }));
 $("downloadTxtBtn").addEventListener("click", () => {
   const b = new Blob([promptsText()], { type: "text/plain;charset=utf-8" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = CS.pack.platform + "_prompts.txt"; a.click();
@@ -277,9 +364,7 @@ $("processBtn").addEventListener("click", async () => {
 wireBgToggle($("view-create"), (bg) => { CS.bgMode = bg; applyBg($("reviewGrid"), bg); });
 $("downloadZipBtn").addEventListener("click", () => {
   if (!CS.jobId) return;
-  let url = `/api/download-zip?job_id=${encodeURIComponent(CS.jobId)}`;
-  if ("main" in CS.pack.spec_sheet) url += `&main_slot=${CS.mainSlot}`;
-  window.location.href = url;
+  dlZip(CS.jobId, "main" in CS.pack.spec_sheet ? `&main_slot=${CS.mainSlot}` : "");
 });
 $("addMoreBtn").addEventListener("click", () => $("c-step3").scrollIntoView({ behavior: "smooth" }));
 
@@ -336,6 +421,34 @@ function setupTool(section) {
   const upCount = el(".up-count"), reorder = el(".tool-reorder"), livePane = el(".tool-live");
   const runBtn = el(".tool-run"), status = el(".tool-status");
   const review = el(".review"), grid = el(".tool-grid"), doneEl = el(".tool-done"), dlBtn = el(".tool-download");
+  // 결과 → 검수 원클릭 이관 버튼(동적 생성 — 4개 도구 HTML 수정 없이)
+  const toChk = document.createElement("button");
+  toChk.type = "button"; toChk.className = "btn"; toChk.textContent = "🔍 검수로 보내기"; toChk.hidden = true;
+  if (dlBtn) dlBtn.insertAdjacentElement("afterend", toChk);
+  toChk.addEventListener("click", async () => {
+    if (!st.items || !st.items.length || !window.__sendToChecker) return;
+    toChk.disabled = true;
+    try {
+      // data URI → File 직접 변환 (fetch(data:)는 CSP connect-src에 막히므로 사용 안 함)
+      const files = st.items.map((it) => dataUrlToFile(it.preview, it.filename || "image.png"));
+      const p = el(".opt-platform");
+      await window.__sendToChecker(files, p ? p.value : (section.dataset.platform || ""));
+    } finally { toChk.disabled = false; }
+  });
+  // 배경 제거 도구 전용 — 흰 배경 테두리가 지워졌을 때 결과를 흰 테두리 도구로 이관(재업로드 없이)
+  let toOutline = null;
+  if (section.id === "view-bg") {
+    toOutline = document.createElement("button");
+    toOutline.type = "button"; toOutline.className = "btn"; toOutline.textContent = "⬜ 흰 테두리 만들기 →"; toOutline.hidden = true;
+    toChk.insertAdjacentElement("afterend", toOutline);
+    toOutline.addEventListener("click", () => {
+      if (!st.items || !st.items.length) return;
+      const files = st.items.map((it) => dataUrlToFile(it.preview, it.filename || "image.png"));
+      const load = window.__tools && window.__tools["view-outline"];
+      if (load) load(files);
+      showView("outline");
+    });
+  }
   const outline = el(".opt-outline"), outlineVal = el(".opt-outline-val");
   const defaultDrop = dropText.textContent;
   const previewType = section.dataset.preview;  // outline | resize | cut | bg
@@ -351,7 +464,7 @@ function setupTool(section) {
       if (previewType === "outline") cv = canvasOutline(img, outline ? +outline.value : 0);
       else {
         const spec = (await getSpecs())[el(".opt-platform").value];
-        cv = canvasResize(img, spec.w, spec.h, 0.92, outline ? +outline.value : 0);
+        cv = canvasResize(img, spec.w, spec.h, spec.margin || 0.92, outline ? +outline.value : 0);
       }
       livePane.innerHTML = ""; livePane.appendChild(cv);
     } else {
@@ -412,6 +525,7 @@ function setupTool(section) {
     dropText.textContent = st.files.length ? `${st.files.length}장 선택됨 — 다시 올리면 교체` : defaultDrop;
     renderReorder(); updatePreview();
   }
+  (window.__tools = window.__tools || {})[section.id] = setFiles;  // 다른 도구에서 결과를 이 도구로 이관
 
   if (outline && outlineVal) outline.addEventListener("input", () => { outlineVal.textContent = outline.value; updatePreview(); });
   [el(".opt-platform"), el(".opt-removebg"), el(".opt-rows"), el(".opt-cols")].forEach((c) => c && c.addEventListener("change", updatePreview));
@@ -433,9 +547,10 @@ function setupTool(section) {
     try {
       grid.innerHTML = "";
       const data = await apiProcess(params, st.files);
-      st.jobId = data.job_id;
+      st.jobId = data.job_id; st.items = data.items;
       renderCells(grid, data.items, st.bg, {});
       doneEl.textContent = grid.querySelectorAll(".cell").length;
+      toChk.hidden = false; if (toOutline) toOutline.hidden = false;
       setStatus(status, `✅ ${data.items.length}개 완료`, "ok");
       review.classList.remove("hidden"); review.scrollIntoView({ behavior: "smooth" });
     } catch (e) { setStatus(status, "⚠️ " + e.message, "err"); }
@@ -450,18 +565,53 @@ function setupTool(section) {
     livePane.classList.remove("live-checker", "live-light", "live-dark");
     livePane.classList.add("live-" + chip.dataset.bg);
   }));
-  dlBtn.addEventListener("click", () => { if (st.jobId) window.location.href = `/api/download-zip?job_id=${encodeURIComponent(st.jobId)}`; });
+  dlBtn.addEventListener("click", () => dlZip(st.jobId));
 }
 
 // ============================================================================
 // CHECKER — 검수 · 미리보기 (브라우저에서 검증, 서버 무관 · 이미지를 수정하지 않음)
 // ============================================================================
 (function setupChecker() {
-  let specs = null, items = [], bg = "checker", current = [];
-  const grid = $("chkGrid"), summary = $("chkSummary"), bar = $("chkBar"), preview = $("chkPreview"), platSel = $("chkPlatform");
+  let items = [], bg = "checker", current = [];
+  const grid = $("chkGrid"), box = $("chkBox"), preview = $("chkPreview"), platSel = $("chkPlatform"), chkList = $("chkList");
+  function applyChatBg(val) {  // 폰 채팅 배경 (checker | hex 색)
+    const c = qs(preview, ".i-chat"); if (!c) return;
+    c.classList.remove("chat-checker", "chat-dark"); c.style.background = "";
+    if (val === "checker") c.classList.add("chat-checker");
+    else if (val === "#000000") c.classList.add("chat-dark");
+    else c.style.background = val;
+  }
+  function applyCellBg(cell, val) {
+    cell.classList.remove("checker", "light", "dark");
+    const th = qs(cell, ".thumb"); if (th) th.style.background = "";
+    if (val === "checker") cell.classList.add("checker");
+    else if (th) th.style.background = val;
+  }
+  const setBg = (val) => { bg = val; applyChatBg(val); qsa(grid, ".cell").forEach((c) => applyCellBg(c, val)); };
+  const aHash = (img) => {  // 평균 해시(8×8) — 중복 컷 비교용
+    const s = 8, cv = document.createElement("canvas"); cv.width = s; cv.height = s;
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, s, s); ctx.drawImage(img, 0, 0, s, s);
+    const d = ctx.getImageData(0, 0, s, s).data, g = [];
+    for (let i = 0; i < d.length; i += 4) g.push(d[i] * .299 + d[i + 1] * .587 + d[i + 2] * .114);
+    const m = g.reduce((a, b) => a + b, 0) / g.length;
+    return g.map((v) => (v > m ? 1 : 0));
+  };
+  const hamming = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
+  function hasHole(img) {  // 미채색(내부 구멍): 실루엣 안쪽에 갇힌 투명 영역 비율
+    const s = 64, cv = document.createElement("canvas"); cv.width = s; cv.height = s;
+    const ctx = cv.getContext("2d", { willReadFrequently: true }); ctx.drawImage(img, 0, 0, s, s);
+    const d = ctx.getImageData(0, 0, s, s).data, N = s * s;
+    const opaque = new Uint8Array(N), out = new Uint8Array(N), stack = [];
+    for (let i = 0; i < N; i++) opaque[i] = d[i * 4 + 3] > 40 ? 1 : 0;
+    const seed = (x, y) => { if (x < 0 || x >= s || y < 0 || y >= s) return; const i = y * s + x; if (!opaque[i] && !out[i]) { out[i] = 1; stack.push(i); } };
+    for (let x = 0; x < s; x++) { seed(x, 0); seed(x, s - 1); }
+    for (let y = 0; y < s; y++) { seed(0, y); seed(s - 1, y); }
+    while (stack.length) { const i = stack.pop(), x = i % s, y = (i / s) | 0; seed(x - 1, y); seed(x + 1, y); seed(x, y - 1); seed(x, y + 1); }
+    let holes = 0; for (let i = 0; i < N; i++) if (!opaque[i] && !out[i]) holes++;
+    return holes / N > 0.006;  // 안쪽 투명 0.6% 초과 → 미채색 의심
+  }
 
-  const ensureSpecs = async () => specs || (specs = await (await fetch("/api/specs")).json());
-  const loadImg = (url) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
 
   function hasAlpha(img) {  // 투명 픽셀 존재 여부 (속도 위해 200px로 축소 후 알파 스캔)
     const w = Math.min(img.naturalWidth, 200) || 1, h = Math.min(img.naturalHeight, 200) || 1;
@@ -473,40 +623,103 @@ function setupTool(section) {
     return false;
   }
 
+  function dominantColor(img) {  // 불투명 픽셀의 대표색(거친 양자화 최빈값) — 세트 색감 비교용
+    const s = 48, cv = document.createElement("canvas"); cv.width = s; cv.height = s;
+    const ctx = cv.getContext("2d", { willReadFrequently: true }); ctx.drawImage(img, 0, 0, s, s);
+    const d = ctx.getImageData(0, 0, s, s).data, buckets = {};
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 200) continue;
+      const key = ((d[i] & 0xE0) << 16) | ((d[i + 1] & 0xE0) << 8) | (d[i + 2] & 0xE0);
+      buckets[key] = (buckets[key] || 0) + 1;
+    }
+    let best = -1, bestN = 0;
+    for (const k in buckets) if (buckets[k] > bestN) { bestN = buckets[k]; best = +k; }
+    return best < 0 ? null : [(best >> 16) & 0xFF, (best >> 8) & 0xFF, best & 0xFF];
+  }
+  const colorDist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
   async function inspect(files) {
-    const spec = (await ensureSpecs())[platSel.value];
+    const spec = (await getSpecs())[platSel.value];
     const out = [];
     for (const f of files) {
-      const url = URL.createObjectURL(f), img = await loadImg(url), issues = [];
-      if (img.naturalWidth !== spec.w || img.naturalHeight !== spec.h)
-        issues.push(`크기 ${img.naturalWidth}×${img.naturalHeight} → 필요 ${spec.w}×${spec.h}`);
+      const url = URL.createObjectURL(f), img = await loadImage(url), issues = [];
+      const W = img.naturalWidth, H = img.naturalHeight;
+      if (W !== spec.w || H !== spec.h) issues.push(`크기 ${W}×${H} → 필요 ${spec.w}×${spec.h}`);
       if (!hasAlpha(img)) issues.push("투명 배경 아님");
       if (spec.max_bytes && f.size > spec.max_bytes) issues.push(`용량 ${Math.round(f.size / 1024)}KB → ≤${spec.max_bytes / 1024 | 0}KB`);
-      out.push({ name: f.name, url, issues });
+      const bb = alphaBBox(img), em = Math.max(2, Math.round(Math.min(W, H) * 0.015));
+      if (bb.w > 1 && (bb.x <= em || bb.y <= em || bb.x + bb.w >= W - em || bb.y + bb.h >= H - em))
+        issues.push("가장자리 잘림·여백 부족");
+      if (bb.w > 1 && bb.w * bb.h < W * H * 0.30) issues.push("캐릭터가 너무 작음");
+      const dom = dominantColor(img);
+      if (dom && 0.299 * dom[0] + 0.587 * dom[1] + 0.114 * dom[2] < 55) issues.push("어두운 색 위주(다크 배경 확인)");
+      out.push({ name: f.name, url, issues, dom, sig: aHash(img), hole: hasHole(img) });
     }
     return { spec, out };
   }
 
+  function setMetrics() {  // 세트 품질 지표(색튐·중복·미채색·통과) — 그리드 마크와 체크리스트가 공용
+    const doms = items.map((i) => i.dom).filter(Boolean);
+    const outlier = new Set();
+    if (doms.length >= 3) {  // 대표색 중심에서 크게 벗어난(튀는) 이미지
+      const c = [0, 1, 2].map((k) => doms.reduce((s, d) => s + d[k], 0) / doms.length);
+      items.forEach((it, idx) => { if (it.dom && colorDist(it.dom, c) > 96) outlier.add(idx); });
+    }
+    const dup = new Set();  // 해밍거리 ≤5 → 거의 동일(뒤쪽을 중복 표시)
+    for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++)
+      if (items[i].sig && items[j].sig && hamming(items[i].sig, items[j].sig) <= 5) dup.add(j);
+    return { outlier, dup, hole: items.filter((i) => i.hole).length,
+             pass: items.filter((i) => !i.issues.length).length, consist: doms.length >= 3 };
+  }
   function render(spec) {
+    const met = setMetrics();
     grid.innerHTML = "";
-    items.forEach((it) => {
+    items.forEach((it, idx) => {
       const ok = !it.issues.length;
       const cell = document.createElement("div");
-      cell.className = "cell " + bg + (ok ? " pass" : " fail");
-      cell.innerHTML = `<span class="chk-badge">${ok ? "✓" : "!"}</span>` +
+      cell.className = "cell" + (ok ? " pass" : " fail");
+      const sw = it.dom ? `<span class="dom-sw" style="background:rgb(${it.dom.join(",")})" title="대표색"></span>` : "";
+      const mark = met.outlier.has(idx) ? `<span class="out-mark" title="세트 색감에서 튀는 이미지">색 튐</span>` : "";
+      const dupMark = met.dup.has(idx) ? `<span class="dup-mark" title="다른 컷과 거의 동일(중복)">중복</span>` : "";
+      const holeMark = it.hole ? `<span class="hole-mark" title="내부에 채색 안 된(투명) 구멍 의심">미채색?</span>` : "";
+      cell.innerHTML = `<span class="chk-badge">${ok ? "✓" : "!"}</span>${mark}${dupMark}${holeMark}` +
         `<img class="thumb" src="${it.url}" alt=""/>` +
-        `<div class="cap${ok ? "" : " fail-cap"}" title="${it.issues.join(" / ").replace(/"/g, "&quot;")}">${ok ? it.name : it.issues[0]}</div>`;
+        `<div class="cap${ok ? "" : " fail-cap"}" title="${it.issues.join(" / ").replace(/"/g, "&quot;")}">${sw}${ok ? it.name : it.issues[0]}</div>`;
+      applyCellBg(cell, bg);
       cell.addEventListener("click", () => { $("chkPreviewImg").src = it.url; preview.hidden = false; });
       grid.appendChild(cell);
     });
-    const pass = items.filter((i) => !i.issues.length).length, fail = items.length - pass, need = spec.count;
-    const countCls = items.length === need ? "good" : "bad";
-    summary.hidden = false; bar.hidden = !items.length;  // preview(폰)는 항상 표시
-    summary.innerHTML =
-      `<span>업로드 <b>${items.length}</b>장</span>` +
-      `<span class="${countCls}">필요 ${need}개 ${items.length === need ? "✓" : items.length < need ? "· " + (need - items.length) + "개 부족" : "· " + (items.length - need) + "개 초과"}</span>` +
-      `<span class="good">통과 ${pass}</span>` + (fail ? `<span class="bad">문제 ${fail}</span>` : "");
+    box.hidden = !items.length;  // preview(폰)는 항상 표시
+    renderChecklist(spec, met);
   }
+
+  function renderChecklist(spec, met) {  // 통합 제출 체크리스트(규격 요구사항 + 세트 품질 + 실시간 상태)
+    if (!chkList || !spec) return;
+    met = met || setMetrics();
+    const n = items.length;
+    const allOk = (pred) => n > 0 && items.every((it) => !it.issues.some(pred));
+    const M = (ok) => (n === 0 ? "◻︎" : ok ? "✅" : "❌");
+    const cnt = n === spec.count ? "" : n < spec.count ? ` · ${spec.count - n}개 부족` : ` · ${n - spec.count}개 초과`;
+    const rows = [
+      [n === 0 ? "◻︎" : n === spec.count ? "✅" : "❌", `개수 ${spec.count}장`, n ? `현재 ${n}장${cnt}` : ""],
+      [M(allOk((x) => x.startsWith("크기"))), `크기 ${spec.w}×${spec.h}px`, ""],
+      [M(allOk((x) => x === "투명 배경 아님")), "투명 배경 PNG", ""],
+    ];
+    if (spec.max_bytes) rows.push([M(allOk((x) => x.startsWith("용량"))), `장당 ${Math.round(spec.max_bytes / 1024)}KB 이하`, ""]);
+    rows.push([M(met.dup.size === 0), "중복 컷 없음", met.dup.size ? `중복 ${met.dup.size}개` : ""]);
+    rows.push([M(met.hole === 0), "미채색(내부 구멍) 없음", met.hole ? `${met.hole}개 의심` : ""]);
+    if (met.consist) rows.push([met.outlier.size === 0 ? "✅" : "❌", "세트 색 일관성", met.outlier.size ? `튀는 ${met.outlier.size}개` : ""]);
+    if (spec.main) rows.push(["◻︎", `대표 이미지 ${spec.main[0]}×${spec.main[1]}px`, "ZIP에 자동 생성"]);
+    if (spec.tab) rows.push(["◻︎", `탭 이미지 ${spec.tab[0]}×${spec.tab[1]}px`, "자동 생성"]);
+    const fail = n - met.pass;
+    const status = n ? `업로드 ${n}장 · 통과 ${met.pass}${fail ? " · 문제 " + fail : ""}` : "이미지를 올리면 상태가 표시돼요";
+    const li = rows.map(([m, t, x]) => `<li>${m} ${esc(t)}${x ? ` <small>(${esc(x)})</small>` : ""}</li>`).join("");
+    chkList.innerHTML = `<h4>📋 ${esc(spec.label)} 제출 체크리스트 <small class="chk-status">${esc(status)}</small></h4>`
+      + `<ul class="chk-req">${li}</ul>`
+      + (spec.notes ? `<p class="chk-notes">${esc(spec.notes)}</p>` : "")
+      + `<p class="hint">※ 출시 전 각 플랫폼 공식 가이드에서 최신 규격을 재확인하세요.</p>`;
+  }
+  const showChecklist = async () => renderChecklist((await getSpecs())[platSel.value]);
 
   async function run(files) { const { spec, out } = await inspect(files); items = out; render(spec); }
 
@@ -514,11 +727,272 @@ function setupTool(section) {
     current = files; $("chkText").textContent = `${files.length}개 검사 중…`;
     await run(files); $("chkText").textContent = `${files.length}개 검사됨 — 다시 올리면 교체`;
   });
-  platSel.addEventListener("change", () => { if (current.length) run(current); });
+  platSel.addEventListener("change", () => { showChecklist(); if (current.length) run(current); });
+  showChecklist();  // 진입 시 기본 플랫폼 체크리스트 표시
   $("chkReset").addEventListener("click", () => {
-    items = []; current = []; grid.innerHTML = ""; summary.hidden = bar.hidden = true;
+    items = []; current = []; grid.innerHTML = ""; box.hidden = true;
     $("chkPreviewImg").removeAttribute("src");  // 폰은 유지하고 스티커만 비움
     $("chkText").textContent = "검사할 이모티콘 PNG를 끌어놓거나 클릭 (여러 장)";
+    showChecklist();  // 체크리스트를 미검사 상태로 되돌림
   });
-  wireBgToggle($("view-check"), (b) => { bg = b; applyBg(grid, b); });
+  qsa($("chatBgPicker"), ".cbp").forEach((chip) => chip.addEventListener("click", () => {
+    qsa($("chatBgPicker"), ".cbp").forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    setBg(chip.dataset.bg);
+  }));
+
+  // 다른 탭(도구 결과)에서 이미지를 검수로 원클릭 이관
+  window.__sendToChecker = async (files, platform) => {
+    const nav = document.querySelector('.nav-item[data-view="check"]');
+    if (nav) nav.click();
+    if (platform && [...platSel.options].some((o) => o.value === platform)) platSel.value = platform;
+    current = files;
+    $("chkText").textContent = `${files.length}개 검사 중…`;
+    await run(files);
+    $("chkText").textContent = `${files.length}개 검사됨 — 다시 올리면 교체`;
+  };
+})();
+
+// ============================================================================
+// 움직이는 변환 — 정적 이미지 → 모션 프리셋 반복 WebP (무료·자동)
+// ============================================================================
+(function setupAnimate() {
+  let file = null, blobUrl = null;
+  const zone = $("animZone"), input = $("animInput"), text = $("animText"), src = $("animSrcPreview");
+  const motionSel = $("animMotion"), platSel = $("animPlatform"), fps = $("animFps"), fpsVal = $("animFpsVal");
+  const runBtn = $("animRun"), dl = $("animDownload"), status = $("animStatus"), preview = $("animPreview");
+  if (!zone) return;
+  (async () => {
+    try {
+      const m = await (await fetch("/api/motions")).json();
+      Object.entries(m).forEach(([k, v]) => { const o = document.createElement("option"); o.value = k; o.textContent = v; motionSel.appendChild(o); });
+    } catch { /* 모션 로드 실패해도 기본 bounce */ }
+  })();
+  fps.addEventListener("input", () => (fpsVal.textContent = fps.value));
+  wireDropzone(zone, input, (files) => {
+    file = files[0]; src.src = URL.createObjectURL(file); src.hidden = false;
+    text.textContent = file.name; runBtn.disabled = false;
+  });
+  runBtn.addEventListener("click", async () => {
+    if (!file) return;
+    runBtn.disabled = true; setStatus(status, "움직이는 중…");
+    const fd = new FormData();
+    fd.append("file", file); fd.append("motion", motionSel.value); fd.append("platform", platSel.value); fd.append("fps", fps.value);
+    try {
+      const res = await fetch("/api/animate", { method: "POST", body: fd });
+      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.detail || "생성 실패"); }
+      const blob = await res.blob();
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      blobUrl = URL.createObjectURL(blob);
+      preview.innerHTML = `<img src="${blobUrl}" alt="animated" style="max-height:260px" />`;
+      dl.href = blobUrl; dl.hidden = false;
+      setStatus(status, "✅ 완료 — 아래에서 반복 재생됩니다", "ok");
+    } catch (e) { setStatus(status, "⚠️ " + e.message, "err"); }
+    finally { runBtn.disabled = false; }
+  });
+})();
+
+// 인스타툰: 스토리 → 컷 분할 + 프롬프트, 업로드 컷 → 4:5 캐러셀
+(function setupToon() {
+  const splitBtn = $("toonSplit"), storyEl = $("toonStory"), charEl = $("toonChar");
+  const styleCards = $("toonStyleCards"), panelsR = $("toonPanels"), panelsVal = $("toonPanelsVal");
+  const out = $("toonPanels_out"), storyStatus = $("toonStoryStatus");
+  const zone = $("toonZone"), input = $("toonInput"), zoneText = $("toonZoneText");
+  const bubble = $("toonBubble"), layoutSel = $("toonLayout"), composeBtn = $("toonCompose"), slidesEl = $("toonSlides");
+  const dl = $("toonDownload"), composeStatus = $("toonComposeStatus");
+  if (!splitBtn) return;
+  let files = [], jobId = "", selStyle = "";  // 화풍은 예시 카드로 선택 (기본: 원본 유지)
+
+  qsa(styleCards, ".style-card").forEach((card) => card.addEventListener("click", () => {
+    qsa(styleCards, ".style-card").forEach((c) => c.classList.remove("active"));
+    card.classList.add("active");
+    selStyle = card.dataset.style;
+  }));
+  panelsR.addEventListener("input", () => (panelsVal.textContent = panelsR.value));
+
+  function copyBtn(label, text, cls) {
+    const b = document.createElement("button");
+    b.className = cls; b.textContent = label;
+    b.addEventListener("click", () => copyToBtn(b, text, { back: label }));
+    return b;
+  }
+  function renderPanels(list) {
+    out.innerHTML = "";
+    list.forEach((p) => {
+      const card = document.createElement("div"); card.className = "toon-panel";
+      const head = document.createElement("div"); head.className = "tp-head"; head.textContent = `컷 ${p.index}`;
+      card.appendChild(head);
+      const dlg = document.createElement("div"); dlg.className = "tp-dlg" + (p.dialogue ? "" : " muted");
+      if (p.dialogue) { dlg.append("💬 " + p.dialogue + " ", copyBtn("대사 복사", p.dialogue, "mini")); }
+      else dlg.textContent = "대사 없음";
+      card.appendChild(dlg);
+      const pre = document.createElement("pre"); pre.className = "tp-prompt"; pre.textContent = p.prompt;
+      card.appendChild(pre);
+      card.appendChild(copyBtn("프롬프트 복사", p.prompt, "btn sm"));
+      out.appendChild(card);
+    });
+  }
+
+  splitBtn.addEventListener("click", async () => {
+    const story = storyEl.value.trim();
+    if (!story) { setStatus(storyStatus, "⚠️ 이야기를 입력해주세요.", "err"); return; }
+    splitBtn.disabled = true; setStatus(storyStatus, "AI가 컷을 나누는 중…");
+    // 캐릭터: 입력 텍스트 우선, 없으면 '스케치로 세트 만들기'에서 분석한 캐릭터 DNA 재사용
+    const charText = charEl.value.trim();
+    const character = charText || (CS.pack && CS.pack.character) || null;
+    const body = { story, character, style: selStyle || CS.style || "", panels: +panelsR.value };
+    if (CS.props && CS.props.length) body.props = CS.props;
+    try {
+      const data = await postJSON("/api/toon/story", body, "컷 분할 실패");
+      renderPanels(data.panels);
+      setStatus(storyStatus, `✅ ${data.count}컷 완성 — 컷별 프롬프트를 복사해 무료 웹에서 그림을 만드세요`, "ok");
+    } catch (e) { setStatus(storyStatus, "⚠️ " + e.message, "err"); }
+    finally { splitBtn.disabled = false; }
+  });
+
+  wireDropzone(zone, input, (fl) => {
+    files = [...fl].slice(0, 12);
+    zoneText.textContent = `${files.length}장 선택됨`;
+    composeBtn.disabled = files.length === 0;
+  });
+  composeBtn.addEventListener("click", async () => {
+    if (!files.length) return;
+    composeBtn.disabled = true; setStatus(composeStatus, "캐러셀 합성 중…");
+    const fd = new FormData();
+    files.forEach((f) => fd.append("files", f));
+    fd.append("bubble", bubble.checked ? "on" : "off");
+    const [lay, wh] = layoutSel.value.split("|");  // "grid4|1080x1350"
+    fd.append("layout", lay);
+    fd.append("canvas", wh || "1080x1350");
+    try {
+      const res = await fetch("/api/toon/compose", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "합성 실패");
+      jobId = data.job_id;
+      slidesEl.innerHTML = data.items.map((it, i) => `<figure class="ts-slide"><img src="${it.preview}" alt="컷 ${i + 1}" /><figcaption>${i + 1}</figcaption></figure>`).join("");
+      dl.hidden = false;
+      setStatus(composeStatus, `✅ ${data.count}장 완성 — 순서대로 인스타 캐러셀에 올리세요`, "ok");
+    } catch (e) { setStatus(composeStatus, "⚠️ " + e.message, "err"); }
+    finally { composeBtn.disabled = false; }
+  });
+  dl.addEventListener("click", (e) => { e.preventDefault(); dlZip(jobId); });
+})();
+
+// 이미지 만들기: 주제 + 예술 화풍 → 단일 이미지 프롬프트
+(function setupArtImg() {
+  const gen = $("artGen");
+  if (!gen) return;
+  const subj = $("artSubject"), det = $("artDetails"), cards = $("artStyleCards"), out = $("artOut"), status = $("artStatus");
+  let sel = "";  // 기본: 사실적(화풍 지정 없음)
+  qsa(cards, ".style-card").forEach((c) => c.addEventListener("click", () => {
+    qsa(cards, ".style-card").forEach((x) => x.classList.remove("active"));
+    c.classList.add("active");
+    sel = c.dataset.style;
+  }));
+  gen.addEventListener("click", async () => {
+    const s = subj.value.trim();
+    if (!s) { setStatus(status, "⚠️ 무엇을 그릴지 입력해주세요.", "err"); return; }
+    gen.disabled = true; setStatus(status, "만드는 중…");
+    try {
+      const d = await postJSON("/api/image-prompt", { subject: s, style: sel, details: det.value.trim() }, "실패");
+      out.innerHTML = "";
+      const pre = document.createElement("pre"); pre.className = "tp-prompt"; pre.textContent = d.prompt;
+      const b = document.createElement("button"); b.className = "btn sm"; b.textContent = "프롬프트 복사";
+      b.addEventListener("click", () => copyToBtn(b, d.prompt, { back: "프롬프트 복사" }));
+      out.append(pre, b);
+      setStatus(status, "✅ 완성 — 복사해서 무료 웹(ChatGPT/Gemini)에 붙여넣으세요", "ok");
+    } catch (e) { setStatus(status, "⚠️ " + e.message, "err"); }
+    finally { gen.disabled = false; }
+  });
+})();
+
+// 문의·피드백: 서버 파일에 접수 (유형·내용 필수, 이메일 선택·도메인 드롭다운)
+(function setupFeedback() {
+  const send = $("fbSend");
+  if (!send) return;
+  const msg = $("fbMessage"), status = $("fbStatus");
+  const local = $("fbEmailLocal"), domain = $("fbEmailDomain"), dsel = $("fbEmailSelect");
+  // 도메인 선택 → 입력칸 채우고 잠금 / "직접 입력" → 비우고 편집 가능
+  dsel.addEventListener("change", () => {
+    if (dsel.value) { domain.value = dsel.value; domain.readOnly = true; }
+    else { domain.value = ""; domain.readOnly = false; domain.focus(); }
+  });
+  const email = () => {
+    const l = local.value.trim(), d = domain.value.trim();
+    return l && d ? `${l}@${d}` : "";
+  };
+  const refresh = () => { send.disabled = !msg.value.trim(); };  // 내용 필수(유형은 기본 선택됨)
+  msg.addEventListener("input", refresh); refresh();
+
+  send.addEventListener("click", async () => {
+    const message = msg.value.trim();
+    if (!message) { setStatus(status, "⚠️ 내용을 입력해주세요.", "err"); return; }
+    const picked = document.querySelector('input[name="fbtype"]:checked');
+    send.disabled = true; setStatus(status, "보내는 중…");
+    try {
+      const d = await postJSON("/api/feedback", { type: picked ? picked.value : "기타", message, email: email() }, "접수 실패");
+      msg.value = ""; local.value = ""; domain.value = ""; dsel.value = ""; domain.readOnly = false;
+      refresh();
+      setStatus(status, "✅ 접수됐어요. 소중한 의견 감사합니다!", "ok");
+    } catch (e) { setStatus(status, "⚠️ " + e.message, "err"); }
+    finally { refresh(); }
+  });
+})();
+
+// PWA: 서비스워커 등록(홈 화면 설치·오프라인 앱 셸)
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
+
+// 운영 대시보드: ADMIN_KEY로 사용량·문의 조회
+(function setupAdmin() {
+  const load = $("adminLoad");
+  if (!load) return;
+  const key = $("adminKey"), status = $("adminStatus"), stats = $("adminStats"), fb = $("adminFeedback");
+  load.addEventListener("click", async () => {
+    const k = key.value.trim();
+    if (!k) { setStatus(status, "⚠️ 관리자 키를 입력하세요.", "err"); return; }
+    load.disabled = true; setStatus(status, "불러오는 중…");
+    try {
+      const q = "?key=" + encodeURIComponent(k);
+      const get = (u) => fetch(u).then((r) => (r.ok ? r.json() : Promise.reject(new Error("인증 실패 또는 오류"))));
+      const [s, f] = await Promise.all([get("/api/admin/stats" + q), get("/api/admin/feedback" + q)]);
+      stats.innerHTML = '<div class="stat-cards">'
+        + `<div class="stat"><b>${s.feedback_count}</b><span>문의</span></div>`
+        + `<div class="stat"><b>${s.jobs_active}</b><span>진행 job</span></div>`
+        + Object.entries(s.usage).map(([n, v]) => `<div class="stat"><b>${v}</b><span>${esc(n)}</span></div>`).join("")
+        + "</div>";
+      fb.innerHTML = "<h3>문의 내역</h3>" + (f.items.length
+        ? f.items.map((it) => `<div class="fb-item"><span class="fb-meta">${esc(it.ts)} · ${esc(it.type)}${it.email ? " · " + esc(it.email) : ""}</span><p>${esc(it.message)}</p></div>`).join("")
+        : "<p class='hint'>문의 없음</p>");
+      setStatus(status, "✅ 불러왔어요", "ok");
+    } catch (e) { stats.innerHTML = ""; fb.innerHTML = ""; setStatus(status, "⚠️ " + e.message, "err"); }
+    finally { load.disabled = false; }
+  });
+})();
+
+// 온보딩 투어: 첫 방문 자동 표시 + 홈 "둘러보기"로 재실행
+(function setupTour() {
+  const modal = $("tourModal");
+  if (!modal) return;
+  const slides = qsa($("tourSlides"), ".tour-slide"), dotsBox = $("tourDots");
+  const prev = $("tourPrev"), next = $("tourNext"), close = $("tourClose"), open = $("tourOpen");
+  slides.forEach(() => dotsBox.appendChild(document.createElement("span")));
+  const dots = qsa(dotsBox, "span");
+  let i = 0;
+  const show = (n) => {
+    i = Math.max(0, Math.min(n, slides.length - 1));
+    slides.forEach((s, k) => s.classList.toggle("active", k === i));
+    dots.forEach((d, k) => d.classList.toggle("on", k === i));
+    prev.style.visibility = i === 0 ? "hidden" : "visible";
+    next.textContent = i === slides.length - 1 ? "시작하기 🚀" : "다음";
+  };
+  const openTour = () => { show(0); modal.classList.remove("hidden"); };
+  const closeTour = () => { modal.classList.add("hidden"); try { localStorage.setItem("tourSeen", "1"); } catch { /* noop */ } };
+  prev.addEventListener("click", () => show(i - 1));
+  next.addEventListener("click", () => (i === slides.length - 1 ? closeTour() : show(i + 1)));
+  close.addEventListener("click", closeTour);
+  modal.addEventListener("click", (e) => { if (e.target === modal) closeTour(); });
+  if (open) open.addEventListener("click", openTour);
+  try { if (!localStorage.getItem("tourSeen")) openTour(); } catch { /* noop */ }
 })();
