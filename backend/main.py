@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import os
 import sys
 import time
 import uuid
@@ -12,7 +13,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
@@ -20,9 +21,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 load_dotenv(ROOT / ".env")
 
-from emoticon.generate import STYLE_LABELS, THEME_LABELS, generate_prompt_pack, personas_for, sample_situations
-from emoticon.images import build_zip, process, process_original, split_sheet
+from emoticon.generate import THEME_LABELS, build_image_prompt, generate_prompt_pack, personas_for, sample_situations
+from emoticon.images import MOTIONS, animate, build_zip, compose_carousel, process, process_original, split_sheet
 from emoticon.specs import PLATFORMS, get_spec
+from emoticon.toon import MAX_PANELS, storyboard
 
 app = FastAPI(title="Emoticon Studio API")
 
@@ -37,6 +39,37 @@ app.add_middleware(
     allow_methods=["GET", "POST", "HEAD", "OPTIONS"],
     allow_headers=["Content-Type"],
 )
+
+# 에러 모니터링(선택): SENTRY_DSN 환경변수가 있고 sentry-sdk가 설치돼 있을 때만 활성화
+if os.getenv("SENTRY_DSN"):
+    try:
+        import sentry_sdk
+        sentry_sdk.init(dsn=os.getenv("SENTRY_DSN"), traces_sample_rate=0.0)
+    except Exception:
+        pass  # 미설치/실패해도 서비스는 정상 동작
+
+
+# 보안 헤더 — 모든 응답에 부착. CSP는 앱이 쓰는 blob:(검수·미리보기)·data:(썸네일) 허용.
+_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "     # 인라인 테마 초기화 스크립트(FOUC 방지) 때문에 unsafe-inline 유지
+    "style-src 'self' 'unsafe-inline'; "      # 일부 인라인 style 속성
+    "img-src 'self' data: blob:; "            # 썸네일(data:)·검수/미리보기(blob:)
+    "connect-src 'self'; font-src 'self'; worker-src 'self'; "
+    "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+)
+
+
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")  # HTTPS에서만 적용됨
+    resp.headers.setdefault("Content-Security-Policy", _CSP)
+    return resp
 
 _VALID_IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp")
 _MAX_UPLOAD = 10 * 1024 * 1024  # 10MB/장
@@ -73,9 +106,25 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+_USAGE: dict[str, int] = defaultdict(int)  # 엔드포인트별 누적 호출 수(운영 대시보드용, 서버 재시작 시 초기화)
+
+
 def _rate_limit(request: Request, endpoint: str, max_requests: int, window: int = 60):
+    _USAGE[endpoint] += 1
     if not _limiter.is_allowed(f"{_client_ip(request)}:{endpoint}", max_requests, window):
         raise HTTPException(429, "요청이 너무 많습니다. 잠시 후 다시 시도해주세요.")
+
+
+async def _read_image(f: UploadFile, name: str | None = "") -> bytes:
+    """업로드 이미지 검증(형식·용량) 후 bytes 반환 — 5개 엔드포인트 공용.
+    name 이 있으면 파일명 포함 메시지. 용량 문구는 _MAX_UPLOAD 에서 계산(단일 소스)."""
+    tag = f": {name}" if name else ""
+    if f.content_type not in _VALID_IMAGE_TYPES:
+        raise HTTPException(400, f"지원하지 않는 이미지 형식입니다. (JPEG/PNG/WEBP){tag}")
+    raw = await f.read()
+    if len(raw) > _MAX_UPLOAD:
+        raise HTTPException(400, f"파일 크기가 {_MAX_UPLOAD // (1024 * 1024)}MB를 초과합니다{tag}.")
+    return raw
 
 
 def _ai_error(e: Exception) -> HTTPException:
@@ -101,6 +150,7 @@ def _purge_jobs():
 
 # --- 정적 프론트 --------------------------------------------------------------
 FRONTEND = ROOT / "frontend"
+_FEEDBACK_FILE = ROOT / "data" / "feedback.jsonl"  # ⚠️ 이용자 문의(PII 가능) — gitignore 필수
 app.mount("/static", StaticFiles(directory=str(FRONTEND)), name="static")
 
 
@@ -114,11 +164,57 @@ async def index():
     return FileResponse(str(FRONTEND / "index.html"))
 
 
+@app.get("/sw.js")
+async def service_worker():  # 루트 스코프로 서비스워커 제공(PWA 오프라인)
+    return FileResponse(str(FRONTEND / "sw.js"), media_type="application/javascript")
+
+
+@app.get("/robots.txt")
+async def robots():
+    base = os.getenv("SITE_URL", "").rstrip("/")
+    sitemap = f"{base}/sitemap.xml" if base else "/sitemap.xml"
+    return Response(f"User-agent: *\nAllow: /\nSitemap: {sitemap}\n", media_type="text/plain")
+
+
+@app.get("/sitemap.xml")
+async def sitemap():
+    base = os.getenv("SITE_URL", "").rstrip("/")  # 배포 시 SITE_URL=https://도메인 설정 권장
+    loc = f"{base}/" if base else "/"
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+           f"<url><loc>{loc}</loc></url></urlset>")
+    return Response(xml, media_type="application/xml")
+
+
+_404_HTML = (
+    "<!doctype html><html lang='ko'><head><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<title>404 · 이모티콘 스튜디오</title>"
+    "<style>body{font-family:system-ui,'Apple SD Gothic Neo',sans-serif;background:#fafbfc;color:#1a1d24;"
+    "display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;text-align:center}"
+    ".b{padding:32px}h1{font-size:3rem;margin:0}p{color:#666}a{display:inline-block;margin-top:14px;"
+    "background:#4f46e5;color:#fff;text-decoration:none;padding:10px 20px;border-radius:10px}</style></head>"
+    "<body><div class='b'><h1>🔍 404</h1><p>페이지를 찾을 수 없어요.</p>"
+    "<a href='/'>🏠 홈으로 돌아가기</a></div></body></html>"
+)
+
+
+@app.exception_handler(404)
+async def not_found(request: Request, exc):
+    # API·정적 경로는 JSON 404 유지, 그 외는 친절한 HTML
+    if request.url.path.startswith(("/api/", "/static/")):
+        return JSONResponse({"detail": getattr(exc, "detail", "Not found")}, status_code=404)
+    return HTMLResponse(_404_HTML, status_code=404)
+
+
 @app.get("/api/specs")
 async def specs_ep():
     """검수 도구가 규격을 단일 소스(specs.py)에서 읽도록 노출."""
     return {k: {"label": s.label, "count": s.count, "w": s.canvas[0], "h": s.canvas[1],
-                "dpi": s.dpi, "max_bytes": s.max_bytes} for k, s in PLATFORMS.items()}
+                "dpi": s.dpi, "max_bytes": s.max_bytes, "margin": s.margin,
+                "main": list(s.main) if s.main else None,
+                "tab": list(s.tab) if s.tab else None,
+                "notes": s.notes} for k, s in PLATFORMS.items()}
 
 
 @app.get("/api/themes")
@@ -127,10 +223,29 @@ async def themes_ep():
     return THEME_LABELS
 
 
-@app.get("/api/styles")
-async def styles_ep():
-    """화풍(아트 스타일) 프리셋 목록 (key → 한국어 라벨)."""
-    return STYLE_LABELS
+@app.get("/api/motions")
+async def motions_ep():
+    """움직이는 변환 모션 프리셋 목록 (key → 한국어 라벨)."""
+    return MOTIONS
+
+
+@app.post("/api/animate")
+async def animate_ep(request: Request, file: UploadFile = File(...), motion: str = Form("bounce"),
+                     platform: str = Form(""), fps: int = Form(12)):
+    """정적 이미지 → 모션 프리셋 반복 애니메이션 WebP(무료·자동). 미리보기/다운로드용."""
+    _rate_limit(request, "animate", max_requests=20)
+    raw = await _read_image(file)
+    if platform and platform != "original":
+        size = _spec_or_400(platform).canvas
+    else:
+        s = max(Image.open(io.BytesIO(raw)).size)
+        size = (s, s)  # 원본 정사각
+    duration = round(1000 / max(4, min(fps, 20)))
+    try:
+        webp = animate(raw, motion, size=size, frames=16, duration=duration, loop=0)
+    except Exception:
+        raise HTTPException(422, "애니메이션 생성에 실패했습니다.")
+    return Response(content=webp, media_type="image/webp")
 
 
 @app.get("/api/personas")
@@ -187,6 +302,140 @@ async def prompts_ep(request: Request, data: dict):
                                     style=style, props=props or None)
     except ValueError as e:
         raise HTTPException(422, str(e))
+
+
+# --- 이미지 만들기: 주제 + 예술 화풍 → 단일 이미지 프롬프트 ------------------
+@app.post("/api/image-prompt")
+async def image_prompt_ep(request: Request, data: dict):
+    _rate_limit(request, "imgprompt", max_requests=60)
+    subject = data.get("subject", "")
+    if not isinstance(subject, str) or not subject.strip():
+        raise HTTPException(400, "무엇을 그릴지 입력해주세요.")
+    if len(subject) > 1000:
+        raise HTTPException(400, "주제가 너무 깁니다.")
+    style = data.get("style", "") if isinstance(data.get("style"), str) else ""
+    details = data.get("details", "") if isinstance(data.get("details"), str) else ""
+    return {"prompt": build_image_prompt(subject, style, details[:500])}
+
+
+# --- 문의·피드백 (서버 파일에 append, 이메일은 선택) ------------------------
+@app.post("/api/feedback")
+async def feedback_ep(request: Request, data: dict):
+    _rate_limit(request, "feedback", max_requests=5, window=300)  # 5분에 5건
+    msg = data.get("message", "")
+    if not isinstance(msg, str) or not msg.strip():
+        raise HTTPException(400, "내용을 입력해주세요.")
+    if len(msg) > 4000:
+        raise HTTPException(400, "내용이 너무 깁니다. (4000자 이내)")
+    ftype = data.get("type", "기타")
+    if ftype not in ("버그", "건의", "문의", "기타"):
+        ftype = "기타"
+    email = data.get("email", "")
+    email = email.strip() if isinstance(email, str) else ""
+    if len(email) > 200:
+        raise HTTPException(400, "이메일이 너무 깁니다.")
+    entry = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "type": ftype,
+             "message": msg.strip(), "email": email}  # IP 등 식별정보는 저장하지 않음
+    try:
+        _FEEDBACK_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with _FEEDBACK_FILE.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except Exception:
+        raise HTTPException(500, "접수에 실패했습니다. 잠시 후 다시 시도해주세요.")
+    return {"ok": True}
+
+
+# --- 운영자 대시보드 (ADMIN_KEY 환경변수로 보호) ----------------------------
+def _require_admin(key: str):
+    if not os.getenv("ADMIN_KEY") or key != os.getenv("ADMIN_KEY"):
+        raise HTTPException(403, "관리자 인증 실패")
+
+
+@app.get("/api/admin/stats")
+async def admin_stats(key: str = ""):
+    _require_admin(key)
+    fb = sum(1 for _ in _FEEDBACK_FILE.open(encoding="utf-8")) if _FEEDBACK_FILE.exists() else 0
+    return {"usage": dict(_USAGE), "feedback_count": fb, "jobs_active": len(_JOBS)}
+
+
+@app.get("/api/admin/feedback")
+async def admin_feedback(key: str = "", limit: int = 100):
+    _require_admin(key)
+    items = []
+    if _FEEDBACK_FILE.exists():
+        for line in _FEEDBACK_FILE.open(encoding="utf-8"):
+            try:
+                items.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+    return {"items": items[-limit:][::-1]}  # 최신순
+
+
+# --- 인스타툰: 스토리 → 컷 분할 + 컷별 프롬프트 (무료 Gemini) ----------------
+@app.post("/api/toon/story")
+async def toon_story_ep(request: Request, data: dict):
+    _rate_limit(request, "toon_story", max_requests=10)
+    story = data.get("story", "")
+    if not isinstance(story, str) or not story.strip():
+        raise HTTPException(400, "이야기를 입력해주세요.")
+    if len(story) > 4000:
+        raise HTTPException(400, "이야기가 너무 깁니다. (4000자 이내)")
+    character = data.get("character")  # 분석 dict | 자유 텍스트 | None 모두 허용
+    if not isinstance(character, (dict, str)):
+        character = None
+    style = data.get("style", "") if isinstance(data.get("style"), str) else ""
+    props = data.get("props") if isinstance(data.get("props"), list) else None
+    try:
+        max_panels = int(data.get("panels", MAX_PANELS))
+    except (TypeError, ValueError):
+        max_panels = MAX_PANELS
+    try:
+        return storyboard(story, character=character, style=style, props=props, max_panels=max_panels)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except Exception as e:
+        raise _ai_error(e)
+
+
+# --- 인스타툰: 업로드한 컷 → 4:5 캐러셀 슬라이드 합성 (job 보관) --------------
+@app.post("/api/toon/compose")
+async def toon_compose_ep(request: Request, files: list[UploadFile] = File(...),
+                          bubble: str = Form("on"), layout: str = Form("single"),
+                          canvas: str = Form("1080x1350")):
+    _rate_limit(request, "toon_compose", max_requests=20)
+    if len(files) > MAX_PANELS + 2:
+        raise HTTPException(400, f"캐러셀은 최대 {MAX_PANELS}컷입니다.")
+    if layout not in ("single", "grid4"):
+        layout = "single"
+    try:  # "1080x1350" → (1080, 1350), 범위 클램프
+        cw, ch = (int(v) for v in canvas.lower().split("x"))
+        cw, ch = max(320, min(cw, 2048)), max(320, min(ch, 2048))
+    except Exception:
+        cw, ch = 1080, 1350
+    raws: list[bytes] = []
+    for f in files:
+        raw = await _read_image(f, f.filename)
+        raws.append(raw)
+    if not raws:
+        raise HTTPException(400, "컷 이미지를 업로드해주세요.")
+    try:
+        slides = compose_carousel(raws, bubble=(bubble != "off"), layout=layout, canvas=(cw, ch))
+    except Exception:
+        raise HTTPException(422, "캐러셀 합성에 실패했습니다.")
+
+    _purge_jobs()
+    job_id = uuid.uuid4().hex
+    job = {"platform": "toon", "files": {}, "main_slot": 0, "ts": time.time()}
+    items = []
+    for i, png in enumerate(slides):
+        name = f"toon_{i + 1:02d}.png"
+        job["files"][name] = png
+        items.append({
+            "slot": i, "filename": name, "width": cw, "height": ch,
+            "preview": "data:image/png;base64," + base64.b64encode(png).decode(),
+        })
+    _JOBS[job_id] = job
+    return {"job_id": job_id, "count": len(items), "items": items}
 
 
 # --- 3) 생성 이미지 업로드 → 규격 PNG 처리 (job 보관) ------------------------
@@ -291,9 +540,9 @@ async def download_zip_ep(job_id: str, main_slot: int | None = None):
     job = _JOBS.get(job_id)
     if not job or not job["files"]:
         raise HTTPException(404, "결과를 찾을 수 없거나 만료되었습니다.")
-    if job["platform"] == "original":
+    if job["platform"] in ("original", "toon"):
         zbytes = build_zip(None, job["files"])
-        fname = "emoticons"
+        fname = "instatoon" if job["platform"] == "toon" else "emoticons"
     else:
         spec = get_spec(job["platform"])
         ms = main_slot if main_slot is not None else job.get("main_slot", 0)

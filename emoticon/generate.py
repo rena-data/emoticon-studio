@@ -145,11 +145,6 @@ def _join(items, fallback=""):
 
 # --- 화풍(아트 스타일) 프리셋 -------------------------------------------------
 # "" = 원본 유지(스케치에서 분석된 화풍). 그 외는 프롬프트의 화풍 구절을 통째로 대체.
-STYLE_LABELS = {
-    "": "원본 유지", "cute": "귀여운 카툰", "bold": "두꺼운 외곽선(카톡풍)",
-    "minimal": "미니멀 라인", "flat": "심플 플랫", "3d": "3D 입체",
-    "pixel": "픽셀아트", "watercolor": "수채화", "anime": "애니풍", "crayon": "크레용 손그림",
-}
 ART_STYLES = {
     "cute": "cute kawaii chibi cartoon sticker, soft rounded shapes, clean bold outline, flat bright colors",
     "bold": "flat 2D sticker with thick bold uniform dark outline, high-contrast flat colors, KakaoTalk emoticon style",
