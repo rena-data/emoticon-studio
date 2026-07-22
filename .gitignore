@@ -3,3 +3,7 @@
 __pycache__/
 *.pyc
 .DS_Store
+
+# 이용자 문의(PII) — 커밋 금지
+data/
+feedback.jsonl
