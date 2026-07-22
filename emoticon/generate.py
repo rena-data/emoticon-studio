@@ -160,7 +160,27 @@ ART_STYLES = {
     "watercolor": "soft watercolor illustration, gentle color washes and gradients, light sketchy outline, textured paper feel",
     "anime": "soft anime / Ghibli-inspired illustration, gentle cel shading, delicate clean linework, warm soft colors",
     "crayon": "hand-drawn crayon doodle style, rough textured childlike strokes, warm playful charm",
+    "retro": "1930s rubber-hose retro cartoon, bold black ink outlines, vintage aged paper texture",
+    "oil": "textured oil painting, thick visible brush strokes, rich painterly colors",
+    "pencil": "detailed graphite pencil sketch, soft hand-drawn shading, monochrome",
+    "enamel": "hard enamel pin badge, glossy solid filled colors, metallic outline, clean flat",
+    "gothic_clay": "dark gothic sculpted clay and cracked stone texture, dramatic candlelit shadows, muted monochrome",
+    "cyborg": "half-human half-robot cyborg, exposed metallic circuitry, glowing cybernetic eye, sci-fi",
+    "surreal": "surrealist dreamlike scene, melting forms and symbolic elements, Dali-inspired",
 }
+
+def build_image_prompt(subject: str, style: str = "", details: str = "") -> str:
+    """주제 + 예술 화풍 → 무료 웹에 붙여넣을 단일 이미지 프롬프트."""
+    subject = (subject or "").strip()
+    parts = [f"Create a single high-quality image of: {subject}." if subject
+             else "Create a single high-quality illustration."]
+    if style in ART_STYLES:
+        parts.append(f"Art style: {ART_STYLES[style]}.")
+    details = (details or "").strip()
+    if details:
+        parts.append(f"Additional details: {details}.")
+    parts.append("Clean balanced composition, high detail, no watermark, no text unless requested.")
+    return "\n".join(parts)
 
 
 def _art_line(character: dict, style: str = "") -> str:
@@ -177,6 +197,10 @@ def _art_line(character: dict, style: str = "") -> str:
 def build_one_prompt(character: dict, item: dict, spec: Spec, style: str = "", props=None) -> str:
     """캐릭터 DNA + 표정/메시지 1개 + 플랫폼 → 무료 웹에 붙여넣을 영어 이미지 프롬프트."""
     w, h = spec.canvas
+    if w == h:
+        comp = "Square 1:1 composition"
+    else:
+        comp = f"{w}×{h} {'portrait' if h > w else 'landscape'} composition (do not force it into a square)"
     caption = item.get("text", "")
     action = item.get("action", "")
 
@@ -216,7 +240,7 @@ def build_one_prompt(character: dict, item: dict, spec: Spec, style: str = "", p
         "",
         "FORMAT (hard requirements):",
         "- Fully transparent background (PNG alpha). No background color, no gradient, no cast shadow, no border/frame.",
-        f"- Square 1:1 composition, character centered, ~12% empty margin on all sides, whole character inside the frame (not cropped).",
+        f"- {comp}, character centered, ~12% empty margin on all sides, whole character inside the frame (not cropped).",
         f"- Simple sticker illustration, clean and minimal, bold shapes, high contrast, readable when small (final size {w}×{h}px).",
         f"- One character only. {_join(character.get('negative'), 'no realistic style, no 3D render, no watermark')}.",
     ]
