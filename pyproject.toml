@@ -1,0 +1,26 @@
+[project]
+name = "emoticon-studio"
+version = "2.0.0"
+description = "이모티콘 스튜디오 — 캐릭터 분석, 프롬프트 생성, 플랫폼 규격 변환·자동 검수"
+requires-python = ">=3.11"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+exclude = [
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "frontend",
+    "data",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "W"]
+ignore = ["E501", "B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-v --tb=short"

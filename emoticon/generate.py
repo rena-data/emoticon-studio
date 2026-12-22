@@ -15,7 +15,6 @@ from google.genai import types
 from .gemini_client import call_json, image_to_part
 from .specs import Spec, spec_sheet
 
-
 # --- 표정/메시지 택소노미 (누적: 24 → 32 → 42) --------------------------------
 # label = UI 표시용 한국어, expr/action = 이미지 모델용 영어 묘사, text = 한글 캡션("" 이면 글자 없음)
 TAXONOMY: list[dict] = [

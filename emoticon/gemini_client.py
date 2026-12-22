@@ -5,6 +5,7 @@ color_analyzer / fashion_matcher 가 공유한다. 프롬프트 구성과 결과
 
 import io
 import json
+import logging
 import os
 import re
 import time
@@ -12,6 +13,8 @@ import time
 from google import genai
 from google.genai import types
 from PIL import Image
+
+logger = logging.getLogger(__name__)
 
 # 모델 폴백 체인: 1순위부터 시도, 실패 시 다음 모델로
 MODEL_CHAIN = [
@@ -60,8 +63,10 @@ def image_to_part(image: Image.Image) -> types.Part:
     return types.Part.from_bytes(data=buf.getvalue(), mime_type="image/jpeg")
 
 
-def parse_json_response(text: str) -> dict:
+def parse_json_response(text: str | None) -> dict:
     """LLM 응답에서 JSON 추출: 코드펜스 제거 → 직접 파싱 → 객체 추출 → 흔한 오류 정리."""
+    if not text or not isinstance(text, str):
+        raise json.JSONDecodeError("빈 LLM 응답", "", 0)
     text = text.strip()
     # 마크다운 코드펜스 제거
     if text.startswith("```"):
@@ -125,6 +130,7 @@ def call_json(contents, config, validate=None) -> dict:
 
             except json.JSONDecodeError as e:
                 last_err = e
+                logger.warning("Gemini JSON parse failed (model=%s, attempt=%d): %s", model, attempt + 1, e)
                 if attempt < MAX_RETRIES - 1:
                     time.sleep(RETRY_DELAY)
                     continue
@@ -134,6 +140,7 @@ def call_json(contents, config, validate=None) -> dict:
             except Exception as e:
                 last_err = e
                 err_str = str(e)
+                logger.warning("Gemini request failed (model=%s, attempt=%d): %s", model, attempt + 1, err_str)
                 if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
                     _switch_key()
                 if attempt < MAX_RETRIES - 1:

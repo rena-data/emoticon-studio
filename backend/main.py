@@ -1,9 +1,13 @@
 """Emoticon Studio — FastAPI Backend (무료 프롬프트-내보내기)."""
 
+import asyncio
 import base64
+import hmac
 import io
 import json
+import logging
 import os
+import re
 import sys
 import time
 import uuid
@@ -11,20 +15,44 @@ from collections import defaultdict
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 load_dotenv(ROOT / ".env")
 
-from emoticon.generate import THEME_LABELS, build_image_prompt, generate_prompt_pack, personas_for, sample_situations
-from emoticon.images import MOTIONS, animate, build_zip, compose_carousel, process, process_original, split_sheet
-from emoticon.specs import PLATFORMS, get_spec
-from emoticon.toon import MAX_PANELS, storyboard
+from emoticon.generate import (  # noqa: E402
+    THEME_LABELS,
+    build_image_prompt,
+    generate_prompt_pack,
+    personas_for,
+    sample_situations,
+)
+from emoticon.images import (  # noqa: E402
+    MOTIONS,
+    InvalidImageError,
+    animate,
+    build_zip,
+    compose_carousel,
+    open_image,
+    process,
+    process_original,
+    split_sheet,
+)
+from emoticon.specs import PLATFORMS, get_spec  # noqa: E402
+from emoticon.toon import MAX_PANELS, storyboard  # noqa: E402
+from emoticon.validator import validate_pack  # noqa: E402
+
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+)
+logger = logging.getLogger("emoticon_studio")
 
 app = FastAPI(title="Emoticon Studio API")
 
@@ -75,17 +103,20 @@ _VALID_IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp")
 _MAX_UPLOAD = 10 * 1024 * 1024  # 10MB/장
 
 
-# --- Rate Limiter (in-memory, per-IP) — beauty_ai 에서 복사 --------------------
+# --- Rate Limiter (in-memory, per-IP) -----------------------------------------
 class RateLimiter:
     def __init__(self):
         self._hits: dict[str, list[float]] = defaultdict(list)
-        self._last_cleanup = time.time()
+        self._max_window: int = 300
+        self._last_cleanup = time.monotonic()
 
     def is_allowed(self, key: str, max_requests: int, window_seconds: int) -> bool:
-        now = time.time()
+        now = time.monotonic()
+        if window_seconds > self._max_window:
+            self._max_window = window_seconds
         if now - self._last_cleanup > 300:
-            cutoff = now - window_seconds
-            for k in [k for k, v in self._hits.items() if not v or v[-1] < cutoff]:
+            global_cutoff = now - self._max_window
+            for k in [k for k, v in self._hits.items() if not v or v[-1] < global_cutoff]:
                 del self._hits[k]
             self._last_cleanup = now
         cutoff = now - window_seconds
@@ -94,6 +125,10 @@ class RateLimiter:
             return False
         self._hits[key].append(now)
         return True
+
+    def reset(self) -> None:
+        self._hits.clear()
+        self._last_cleanup = time.monotonic()
 
 
 _limiter = RateLimiter()
@@ -112,22 +147,25 @@ _USAGE: dict[str, int] = defaultdict(int)  # 엔드포인트별 누적 호출 �
 def _rate_limit(request: Request, endpoint: str, max_requests: int, window: int = 60):
     _USAGE[endpoint] += 1
     if not _limiter.is_allowed(f"{_client_ip(request)}:{endpoint}", max_requests, window):
+        logger.warning("rate_limit_exceeded endpoint=%s ip=%s", endpoint, _client_ip(request))
         raise HTTPException(429, "요청이 너무 많습니다. 잠시 후 다시 시도해주세요.")
 
 
 async def _read_image(f: UploadFile, name: str | None = "") -> bytes:
-    """업로드 이미지 검증(형식·용량) 후 bytes 반환 — 5개 엔드포인트 공용.
-    name 이 있으면 파일명 포함 메시지. 용량 문구는 _MAX_UPLOAD 에서 계산(단일 소스)."""
+    """업로드 이미지 검증(형식·빈파일·용량) 후 bytes 반환."""
     tag = f": {name}" if name else ""
     if f.content_type not in _VALID_IMAGE_TYPES:
         raise HTTPException(400, f"지원하지 않는 이미지 형식입니다. (JPEG/PNG/WEBP){tag}")
     raw = await f.read()
+    if not raw:
+        raise HTTPException(400, f"빈 이미지 파일입니다{tag}.")
     if len(raw) > _MAX_UPLOAD:
         raise HTTPException(400, f"파일 크기가 {_MAX_UPLOAD // (1024 * 1024)}MB를 초과합니다{tag}.")
     return raw
 
 
 def _ai_error(e: Exception) -> HTTPException:
+    logger.error("ai_call_failed error=%s", e)
     msg = str(e)
     if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
         return HTTPException(429, "AI 무료 사용량을 초과했습니다. 잠시 후 다시 시도해주세요.")
@@ -136,16 +174,26 @@ def _ai_error(e: Exception) -> HTTPException:
     return HTTPException(500, "처리 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.")
 
 
-# --- 처리된 PNG 세트 보관 (in-메모리, TTL) ------------------------------------
+# --- 처리된 PNG 세트 보관 (in-메모리, TTL + 최대 개수 상한) --------------------
 # {job_id: {"platform": key, "files": {filename: bytes}, "main_slot": int, "ts": float}}
 _JOBS: dict[str, dict] = {}
 _JOB_TTL = 2 * 60 * 60  # 2시간
+_MAX_JOBS = 100
 
 
-def _purge_jobs():
+def _purge_expired_jobs():
     now = time.time()
     for jid in [j for j, v in _JOBS.items() if now - v["ts"] > _JOB_TTL]:
         del _JOBS[jid]
+
+
+def _reserve_job_slot():
+    """신규 job 삽입 직전 호출: 만료된 job 정리 후 상한(_MAX_JOBS)에 도달하면 가장 오래된 job 제거."""
+    _purge_expired_jobs()
+    if len(_JOBS) >= _MAX_JOBS:
+        oldest = sorted(_JOBS.items(), key=lambda kv: kv[1]["ts"])
+        for jid, _ in oldest[: len(_JOBS) - _MAX_JOBS + 1]:
+            del _JOBS[jid]
 
 
 # --- 정적 프론트 --------------------------------------------------------------
@@ -207,6 +255,18 @@ async def not_found(request: Request, exc):
     return HTMLResponse(_404_HTML, status_code=404)
 
 
+@app.get("/health")
+async def health():
+    """헬스체크 엔드포인트 (Render/모니터링용, 레이트 리밋 제외)."""
+    _purge_expired_jobs()
+    return {
+        "status": "ok",
+        "service": "emoticon-studio",
+        "platforms": len(PLATFORMS),
+        "jobs_active": len(_JOBS),
+    }
+
+
 @app.get("/api/specs")
 async def specs_ep():
     """검수 도구가 규격을 단일 소스(specs.py)에서 읽도록 노출."""
@@ -229,22 +289,51 @@ async def motions_ep():
     return MOTIONS
 
 
+@app.post("/api/validate")
+async def validate_ep(
+    request: Request,
+    platform: str = Form(...),
+    files: list[UploadFile] = File(...),
+):
+    """업로드된 이모티콘 PNG들을 플랫폼 규격(specs.py)에 대조해 자동 검수 리포트 반환."""
+    _rate_limit(request, "validate", max_requests=30)
+    spec = _spec_or_400(platform)
+    if not files:
+        raise HTTPException(400, "검수할 이미지를 업로드해주세요.")
+    if len(files) > spec.count + 10:
+        raise HTTPException(400, f"한 번에 최대 {spec.count + 10}장까지 검수할 수 있습니다.")
+    items_in: list[tuple[str, bytes]] = []
+    for f in files:
+        raw = await _read_image(f, f.filename)
+        items_in.append((f.filename or "", raw))
+    try:
+        return await asyncio.to_thread(validate_pack, items_in, spec)
+    except InvalidImageError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @app.post("/api/animate")
 async def animate_ep(request: Request, file: UploadFile = File(...), motion: str = Form("bounce"),
                      platform: str = Form(""), fps: int = Form(12)):
     """정적 이미지 → 모션 프리셋 반복 애니메이션 WebP(무료·자동). 미리보기/다운로드용."""
     _rate_limit(request, "animate", max_requests=20)
     raw = await _read_image(file)
-    if platform and platform != "original":
-        size = _spec_or_400(platform).canvas
-    else:
-        s = max(Image.open(io.BytesIO(raw)).size)
-        size = (s, s)  # 원본 정사각
-    duration = round(1000 / max(4, min(fps, 20)))
     try:
-        webp = animate(raw, motion, size=size, frames=16, duration=duration, loop=0)
-    except Exception:
-        raise HTTPException(422, "애니메이션 생성에 실패했습니다.")
+        if platform and platform != "original":
+            size = _spec_or_400(platform).canvas
+        else:
+            img = await asyncio.to_thread(open_image, raw)
+            s = min(max(img.size), 1080)
+            size = (s, s)  # 원본 정사각(최대 1080)
+        duration = round(1000 / max(4, min(fps, 20)))
+        webp = await asyncio.to_thread(animate, raw, motion, size=size, frames=16, duration=duration, loop=0)
+    except HTTPException:
+        raise
+    except InvalidImageError as e:
+        raise HTTPException(400, str(e)) from e
+    except Exception as e:
+        logger.warning("animate_failed error=%s", e)
+        raise HTTPException(422, "애니메이션 생성에 실패했습니다.") from e
     return Response(content=webp, media_type="image/webp")
 
 
@@ -268,14 +357,17 @@ async def analyze_sketch_ep(request: Request, file: UploadFile = File(...), plat
     spec = _spec_or_400(platform)
     contents = await _read_image(file)
     try:
-        image = Image.open(io.BytesIO(contents))
-        return generate_prompt_pack(spec, sketch=image, style=style)
+        image = await asyncio.to_thread(open_image, contents)
+    except InvalidImageError as e:
+        raise HTTPException(400, str(e)) from e
+    try:
+        return await asyncio.to_thread(generate_prompt_pack, spec, sketch=image, style=style)
     except HTTPException:
         raise
     except ValueError as e:
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
     except Exception as e:
-        raise _ai_error(e)
+        raise _ai_error(e) from e
 
 
 # --- 2) 편집된 캐릭터로 프롬프트 재생성 (비전 재호출 없음, 무비용) -----------
@@ -297,7 +389,7 @@ async def prompts_ep(request: Request, data: dict):
         return generate_prompt_pack(spec, character=character, situations=situations or None,
                                     style=style, props=props or None)
     except ValueError as e:
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
 
 
 # --- 이미지 만들기: 주제 + 예술 화풍 → 단일 이미지 프롬프트 ------------------
@@ -336,34 +428,42 @@ async def feedback_ep(request: Request, data: dict):
         _FEEDBACK_FILE.parent.mkdir(parents=True, exist_ok=True)
         with _FEEDBACK_FILE.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except Exception:
-        raise HTTPException(500, "접수에 실패했습니다. 잠시 후 다시 시도해주세요.")
+    except Exception as e:
+        logger.error("feedback_write_failed error=%s", e)
+        raise HTTPException(500, "접수에 실패했습니다. 잠시 후 다시 시도해주세요.") from e
     return {"ok": True}
 
 
 # --- 운영자 대시보드 (ADMIN_KEY 환경변수로 보호) ----------------------------
-def _require_admin(key: str):
-    if not os.getenv("ADMIN_KEY") or key != os.getenv("ADMIN_KEY"):
+def _require_admin(key: str, header_key: str | None = None):
+    expected = os.getenv("ADMIN_KEY")
+    provided = header_key or key or ""
+    if not expected or not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
         raise HTTPException(403, "관리자 인증 실패")
 
 
 @app.get("/api/admin/stats")
-async def admin_stats(key: str = ""):
-    _require_admin(key)
-    fb = sum(1 for _ in _FEEDBACK_FILE.open(encoding="utf-8")) if _FEEDBACK_FILE.exists() else 0
+async def admin_stats(key: str = "", x_admin_key: str | None = Header(default=None)):
+    _require_admin(key, x_admin_key)
+    fb = 0
+    if _FEEDBACK_FILE.exists():
+        with _FEEDBACK_FILE.open(encoding="utf-8") as f:
+            fb = sum(1 for _ in f)
     return {"usage": dict(_USAGE), "feedback_count": fb, "jobs_active": len(_JOBS)}
 
 
 @app.get("/api/admin/feedback")
-async def admin_feedback(key: str = "", limit: int = 100):
-    _require_admin(key)
+async def admin_feedback(key: str = "", limit: int = 100, x_admin_key: str | None = Header(default=None)):
+    _require_admin(key, x_admin_key)
+    limit = max(1, min(limit, 500))
     items = []
     if _FEEDBACK_FILE.exists():
-        for line in _FEEDBACK_FILE.open(encoding="utf-8"):
-            try:
-                items.append(json.loads(line))
-            except json.JSONDecodeError:
-                pass
+        with _FEEDBACK_FILE.open(encoding="utf-8") as f:
+            for line in f:
+                try:
+                    items.append(json.loads(line))
+                except json.JSONDecodeError:
+                    pass
     return {"items": items[-limit:][::-1]}  # 최신순
 
 
@@ -386,11 +486,13 @@ async def toon_story_ep(request: Request, data: dict):
     except (TypeError, ValueError):
         max_panels = MAX_PANELS
     try:
-        return storyboard(story, character=character, style=style, props=props, max_panels=max_panels)
+        return await asyncio.to_thread(
+            storyboard, story, character=character, style=style, props=props, max_panels=max_panels
+        )
     except ValueError as e:
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
     except Exception as e:
-        raise _ai_error(e)
+        raise _ai_error(e) from e
 
 
 # --- 인스타툰: 업로드한 컷 → 4:5 캐러셀 슬라이드 합성 (job 보관) --------------
@@ -415,11 +517,16 @@ async def toon_compose_ep(request: Request, files: list[UploadFile] = File(...),
     if not raws:
         raise HTTPException(400, "컷 이미지를 업로드해주세요.")
     try:
-        slides = compose_carousel(raws, bubble=(bubble != "off"), layout=layout, canvas=(cw, ch))
-    except Exception:
-        raise HTTPException(422, "캐러셀 합성에 실패했습니다.")
+        slides = await asyncio.to_thread(
+            compose_carousel, raws, bubble=(bubble != "off"), layout=layout, canvas=(cw, ch)
+        )
+    except InvalidImageError as e:
+        raise HTTPException(400, str(e)) from e
+    except Exception as e:
+        logger.warning("toon_compose_failed error=%s", e)
+        raise HTTPException(422, "캐러셀 합성에 실패했습니다.") from e
 
-    _purge_jobs()
+    _reserve_job_slot()
     job_id = uuid.uuid4().hex
     job = {"platform": "toon", "files": {}, "main_slot": 0, "ts": time.time()}
     items = []
@@ -457,9 +564,10 @@ async def process_images_ep(
         remove_bg = "auto"
     outline_px = max(0, min(int(outline_px), 40))
 
-    _purge_jobs()
+    _purge_expired_jobs()
     job = _JOBS.get(job_id) if job_id else None
     if job is None:
+        _reserve_job_slot()
         job_id = uuid.uuid4().hex
         job = {"platform": platform, "files": {}, "main_slot": main_slot, "ts": time.time()}
         _JOBS[job_id] = job
@@ -471,13 +579,17 @@ async def process_images_ep(
     # (raw_bytes, slot) 목록 구성
     jobs_in: list[tuple[bytes, int]] = []
     if mode == "sheet":
+        if rows < 0 or rows > 20 or cols < 0 or cols > 20:
+            raise HTTPException(400, "행/열 값은 0~20 사이여야 합니다.")
         base = len(job["files"])  # 여러 시트 업로드 시 이어서 번호
         for f in files:
             raw = await _read_image(f, f.filename)
             try:
-                cells = split_sheet(raw, rows or None, cols or None)
+                cells = await asyncio.to_thread(split_sheet, raw, rows or None, cols or None)
+            except InvalidImageError as e:
+                raise HTTPException(400, str(e)) from e
             except ValueError as e:
-                raise HTTPException(422, str(e))
+                raise HTTPException(422, str(e)) from e
             for cell in cells:
                 if base + len(jobs_in) >= cap:
                     break
@@ -489,25 +601,34 @@ async def process_images_ep(
             raise HTTPException(400, f"한 번에 최대 {cap}장까지입니다.")
         try:
             slot_list = json.loads(slots) if slots else list(range(len(files)))
-        except json.JSONDecodeError:
-            raise HTTPException(400, "slots 형식이 올바르지 않습니다.")
-        if len(slot_list) != len(files):
+        except json.JSONDecodeError as e:
+            raise HTTPException(400, "slots 형식이 올바르지 않습니다.") from e
+        if not isinstance(slot_list, list) or len(slot_list) != len(files):
             raise HTTPException(400, "slots 개수가 파일 개수와 다릅니다.")
-        for f, slot in zip(files, slot_list):
+        for f, slot_raw in zip(files, slot_list, strict=True):
+            try:
+                slot_idx = int(slot_raw)
+            except (TypeError, ValueError) as e:
+                raise HTTPException(400, "slots 값은 정수여야 합니다.") from e
+            if slot_idx < 0 or slot_idx >= cap:
+                raise HTTPException(400, f"slot 번호는 0~{cap - 1} 범위여야 합니다.")
             raw = await _read_image(f, f.filename)
-            jobs_in.append((raw, int(slot)))
+            jobs_in.append((raw, slot_idx))
 
     items = []
     for raw, slot in jobs_in:
         try:
             if spec is None:
-                png, filename, warns = process_original(raw, slot, remove_bg, outline_px)
+                png, filename, warns = await asyncio.to_thread(process_original, raw, slot, remove_bg, outline_px)
                 w, h = Image.open(io.BytesIO(png)).size
             else:
-                png, filename, warns = process(raw, spec, slot, remove_bg, outline_px)
+                png, filename, warns = await asyncio.to_thread(process, raw, spec, slot, remove_bg, outline_px)
                 w, h = spec.canvas
-        except Exception:
-            raise HTTPException(422, "이미지 처리에 실패했습니다.")
+        except InvalidImageError as e:
+            raise HTTPException(400, str(e)) from e
+        except Exception as e:
+            logger.warning("process_image_failed slot=%d error=%s", slot, e)
+            raise HTTPException(422, "이미지 처리에 실패했습니다.") from e
         job["files"][filename] = png
         items.append({
             "slot": slot,
@@ -524,23 +645,24 @@ async def process_images_ep(
 # --- 4) ZIP 다운로드 ----------------------------------------------------------
 @app.get("/api/download-zip")
 async def download_zip_ep(job_id: str, main_slot: int | None = None):
-    _purge_jobs()
+    _purge_expired_jobs()
     job = _JOBS.get(job_id)
     if not job or not job["files"]:
         raise HTTPException(404, "결과를 찾을 수 없거나 만료되었습니다.")
     if job["platform"] in ("original", "toon"):
-        zbytes = build_zip(None, job["files"])
+        zbytes = await asyncio.to_thread(build_zip, None, job["files"])
         fname = "instatoon" if job["platform"] == "toon" else "emoticons"
     else:
         spec = get_spec(job["platform"])
         ms = main_slot if main_slot is not None else job.get("main_slot", 0)
         main_source = job["files"].get(spec.naming.format(i=ms + 1))
-        zbytes = build_zip(spec, job["files"], main_source=main_source)
+        zbytes = await asyncio.to_thread(build_zip, spec, job["files"], main_source=main_source)
         fname = spec.key
+    safe_fname = re.sub(r"[^a-zA-Z0-9_-]", "", fname) or "emoticons"
     return Response(
         content=zbytes,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{fname}_emoticons.zip"'},
+        headers={"Content-Disposition": f'attachment; filename="{safe_fname}_emoticons.zip"'},
     )
 
 
@@ -548,4 +670,4 @@ def _spec_or_400(platform: str):
     try:
         return get_spec(platform)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from e
