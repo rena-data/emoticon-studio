@@ -86,6 +86,24 @@ def test_optimize_remove_bg_clears_solid_background():
     assert "edge_bg_removed" in res["actions"]
 
 
+def test_optimize_preserves_semitransparent_rgba_values():
+    """반투명 픽셀(alpha=128)이 투명 캔버스 배치 시 이중 알파 합성 없이 정확한 RGBA 값을 유지해야 한다."""
+    im = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+    ImageDraw.Draw(im).rectangle([20, 20, 179, 179], fill=(200, 100, 50, 128))
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+
+    res = optimize_for_platform(buf.getvalue(), "kakao_static", padding_ratio=0.06)
+    out = Image.open(io.BytesIO(res["bytes"])).convert("RGBA")
+
+    # 캔버스 정중앙 내부 픽셀은 이중 알파 합성(alpha=64, RGB 절반) 없이 원본 반투명 RGBA 를 보존해야 한다
+    r, g, b, a = out.getpixel((180, 180))
+    assert a == 128
+    assert abs(r - 200) <= 1 and abs(g - 100) <= 1 and abs(b - 50) <= 1
+    # 여백 코너는 완전 투명 유지
+    assert out.getpixel((0, 0))[3] == 0
+
+
 def test_optimize_padding_ratio_controls_margin():
     raw = make_png(size=(300, 300), box=(0, 0, 300, 300))
 
@@ -231,7 +249,8 @@ def test_api_optimize_rejects_bad_requests(client):
 
 def test_api_optimize_rate_limit(client):
     png = make_png(size=(128, 128))
-    for _ in range(30):
+    # 최대 42장 풀 팩 일괄 보정 + 재시도를 수용할 수 있도록 120 req/min 까지 허용
+    for _ in range(120):
         res = client.post(
             "/api/optimize",
             data={"platform": "slack"},

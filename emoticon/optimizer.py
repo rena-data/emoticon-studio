@@ -190,7 +190,7 @@ def optimize_for_platform(
     canvas = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
     ox = (target_w - nw) // 2
     oy = (target_h - nh) // 2
-    canvas.paste(resized, (ox, oy), resized)
+    canvas.paste(resized, (ox, oy))
 
     if (orig_w, orig_h) != (target_w, target_h):
         actions.append(f"resized:{orig_w}x{orig_h}->{target_w}x{target_h}")

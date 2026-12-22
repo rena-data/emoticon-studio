@@ -326,7 +326,7 @@ async def optimize_ep(
     response_mode: str = Form("image"),
 ):
     """단일 이미지를 플랫폼 납품 규격(specs.py)에 맞게 1클릭 자동 보정한다."""
-    _rate_limit(request, "optimize", max_requests=30)
+    _rate_limit(request, "optimize", max_requests=120)
     _spec_or_400(platform)
     raw = await _read_image(file, file.filename)
     try:
