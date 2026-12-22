@@ -335,10 +335,54 @@ qsa(document, 'input[name="cmode"]').forEach((r) => r.addEventListener("change",
   $("genZoneText").textContent = sheet ? "그리드 시트 이미지를 끌어놓거나 클릭" : "생성한 이미지들을 끌어놓거나 클릭";
 }));
 
-let cPending = [];
-wireDropzone($("genZone"), $("genInput"), (files) => {
-  cPending = files; $("genZoneText").textContent = `${files.length}개 선택됨`; $("processBtn").disabled = false;
-});
+let cPending = [], cDragFrom = -1;
+function renderCreateReorder() {
+  const box = $("cGenReorderBox"), list = $("cGenReorder");
+  if (!box || !list) return;
+  list.innerHTML = "";
+  box.hidden = !cPending.length;
+  cPending.forEach((f, i) => {
+    const d = document.createElement("div"); d.className = "rthumb"; d.draggable = true;
+    d.innerHTML = `<img src="${URL.createObjectURL(f)}" alt=""/><span class="rn">${i + 1}</span><button type="button" class="rdel" aria-label="슬롯 삭제">×</button>`;
+    d.querySelector(".rdel").addEventListener("click", (e) => {
+      e.stopPropagation();
+      cPending.splice(i, 1);
+      $("genZoneText").textContent = cPending.length ? `${cPending.length}개 선택됨 — 드래그로 순서 변경 가능` : "생성한 이미지들을 끌어놓거나 클릭해서 선택 · Ctrl+V 붙여넣기";
+      $("processBtn").disabled = !cPending.length;
+      renderCreateReorder();
+    });
+    d.addEventListener("dragstart", () => { cDragFrom = i; d.classList.add("drag"); });
+    d.addEventListener("dragend", () => { cDragFrom = -1; qsa(list, ".rthumb").forEach((x) => x.classList.remove("drag", "over")); });
+    d.addEventListener("dragover", (e) => { e.preventDefault(); d.classList.add("over"); });
+    d.addEventListener("dragleave", () => d.classList.remove("over"));
+    d.addEventListener("drop", (e) => {
+      e.preventDefault();
+      if (cDragFrom >= 0 && cDragFrom !== i) {
+        const [m] = cPending.splice(cDragFrom, 1); cPending.splice(i, 0, m);
+        renderCreateReorder();
+      }
+    });
+    list.appendChild(d);
+  });
+}
+function setCreatePending(files, append = false) {
+  cPending = append ? [...cPending, ...files].slice(0, 42) : [...files].slice(0, 42);
+  $("genZoneText").textContent = cPending.length ? `${cPending.length}개 선택됨 — 드래그로 순서 변경 가능` : "생성한 이미지들을 끌어놓거나 클릭해서 선택 · Ctrl+V 붙여넣기";
+  $("processBtn").disabled = !cPending.length;
+  renderCreateReorder();
+}
+wireDropzone($("genZone"), $("genInput"), (files) => setCreatePending(files, false));
+window.__createPaste = (files) => {
+  if (!$("c-step3").classList.contains("hidden")) {
+    setCreatePending(files, true);
+    setStatus($("processStatus"), `📋 클립보드 이미지 ${files.length}장 추가됨`, "ok");
+  } else {
+    CS.sketchFile = files[0];
+    const img = $("sketchPreview"); img.src = URL.createObjectURL(files[0]); img.hidden = false;
+    $("sketchHint").hidden = true; $("analyzeBtn").disabled = false;
+    setStatus($("analyzeStatus"), "📋 클립보드에서 스케치를 불러왔습니다.", "ok");
+  }
+};
 $("processBtn").addEventListener("click", async () => {
   if (!cPending.length) return;
   $("processBtn").disabled = true; setStatus($("processStatus"), "규격에 맞게 변환 중…");
@@ -356,7 +400,8 @@ $("processBtn").addEventListener("click", async () => {
     if (showMain) $("mainHint").hidden = false;
     $("cDoneCount").textContent = data.count_done; $("cGenCount").textContent = data.count_done;
     setStatus($("processStatus"), `✅ ${data.items.length}개 변환 완료`, "ok");
-    cPending = []; $("genZoneText").textContent = "생성한 이미지들을 끌어놓거나 클릭";
+    cPending = []; renderCreateReorder();
+    $("genZoneText").textContent = "생성한 이미지들을 끌어놓거나 클릭해서 선택 · Ctrl+V 붙여넣기";
     $("c-step4").classList.remove("hidden"); $("c-step4").scrollIntoView({ behavior: "smooth" });
   } catch (e) { setStatus($("processStatus"), "⚠️ " + e.message, "err"); }
   finally { $("processBtn").disabled = false; }
@@ -450,14 +495,81 @@ function setupTool(section) {
     });
   }
   const outline = el(".opt-outline"), outlineVal = el(".opt-outline-val");
-  const defaultDrop = dropText.textContent;
+  const defaultDrop = dropText.innerHTML;
   const previewType = section.dataset.preview;  // outline | resize | cut | bg
-  let dragFrom = -1, previewTimer = null;
+  let dragFrom = -1, previewTimer = null, liveBeforeUrl = null;
+  const bgChatBox = section.id === "view-bg" ? $("bgChatBox") : null;
+  const bgChatStage = section.id === "view-bg" ? $("bgChatStage") : null;
+  const bgChatImg = section.id === "view-bg" ? $("bgChatImg") : null;
+  const bgChatToggle = section.id === "view-bg" ? $("bgChatToggle") : null;
+  if (bgChatToggle && bgChatStage) {
+    qsa(bgChatToggle, "button").forEach((btn) => btn.addEventListener("click", () => {
+      qsa(bgChatToggle, "button").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      bgChatStage.classList.toggle("dark", btn.dataset.theme === "dark");
+    }));
+  }
 
   const selectedFile = () => st.files[Math.min(st.live, st.files.length - 1)];
 
+  function renderBeforeAfterSlider(beforeUrl, afterUrl) {
+    const container = document.createElement("div");
+    container.className = "ba-container";
+    container.innerHTML =
+      `<div class="ba-stage" style="--pos:50%">` +
+        `<img class="ba-after" src="${afterUrl}" alt="배경 제거 후"/>` +
+        `<div class="ba-before-wrap"><img class="ba-before" src="${beforeUrl}" alt="원본"/></div>` +
+        `<div class="ba-divider"><span class="ba-handle">⇄</span></div>` +
+        `<span class="ba-tag ba-tag-before">원본</span>` +
+        `<span class="ba-tag ba-tag-after">배경 제거</span>` +
+      `</div>` +
+      `<div class="ba-controls">` +
+        `<input type="range" class="ba-slider" min="0" max="100" value="50" aria-label="원본과 배경 제거 결과 비교 슬라이더"/>` +
+        `<span class="ba-pct">50%</span>` +
+        `<span class="ba-quick">` +
+          `<button type="button" data-pos="100">원본</button>` +
+          `<button type="button" data-pos="50">50:50</button>` +
+          `<button type="button" data-pos="0">결과</button>` +
+        `</span>` +
+      `</div>`;
+    const stage = qs(container, ".ba-stage");
+    const slider = qs(container, ".ba-slider");
+    const pct = qs(container, ".ba-pct");
+    const setPos = (val) => {
+      const clamped = Math.max(0, Math.min(100, Math.round(val)));
+      slider.value = String(clamped);
+      stage.style.setProperty("--pos", clamped + "%");
+      pct.textContent = clamped + "%";
+    };
+    slider.addEventListener("input", () => setPos(+slider.value));
+    qsa(container, ".ba-quick button").forEach((b) => b.addEventListener("click", () => setPos(+b.dataset.pos)));
+    let dragging = false;
+    const updateFromPointer = (ev) => {
+      const rect = stage.getBoundingClientRect();
+      if (!rect.width) return;
+      setPos(((ev.clientX - rect.left) / rect.width) * 100);
+    };
+    stage.addEventListener("pointerdown", (ev) => {
+      dragging = true;
+      stage.setPointerCapture(ev.pointerId);
+      updateFromPointer(ev);
+    });
+    stage.addEventListener("pointermove", (ev) => { if (dragging) updateFromPointer(ev); });
+    const stopDrag = () => { dragging = false; };
+    stage.addEventListener("pointerup", stopDrag);
+    stage.addEventListener("pointercancel", stopDrag);
+    return container;
+  }
+
   async function updatePreview() {
-    if (!livePane || !st.files.length) return;
+    if (!livePane) return;
+    if (!st.files.length) {
+      livePane.innerHTML = previewType === "bg"
+        ? '<p class="hint">이미지를 올리거나 <kbd class="kbd">Ctrl+V</kbd>로 붙여넣으면 원본/배경 제거 비교 슬라이더가 여기에 표시됩니다.</p>'
+        : '<p class="hint">이미지를 올리면 여기에 미리보기가 표시됩니다.</p>';
+      if (bgChatBox) bgChatBox.classList.add("hidden");
+      return;
+    }
     if (previewType === "outline" || previewType === "resize") {
       const img = await loadImage(URL.createObjectURL(selectedFile()));
       let cv;
@@ -486,21 +598,43 @@ function setupTool(section) {
       try {
         const data = await apiProcess(params, [file]);
         livePane.innerHTML = "";
-        data.items.forEach((it) => { const im = new Image(); im.src = it.preview; im.className = "pv"; livePane.appendChild(im); });
+        if (previewType === "bg" && data.items && data.items[0]) {
+          if (liveBeforeUrl) URL.revokeObjectURL(liveBeforeUrl);
+          liveBeforeUrl = URL.createObjectURL(file);
+          livePane.appendChild(renderBeforeAfterSlider(liveBeforeUrl, data.items[0].preview));
+          if (bgChatBox && bgChatImg) {
+            bgChatImg.src = data.items[0].preview;
+            bgChatBox.classList.remove("hidden");
+          }
+        } else {
+          data.items.forEach((it) => { const im = new Image(); im.src = it.preview; im.className = "pv"; livePane.appendChild(im); });
+        }
         const warns = data.items[0] && data.items[0].warnings;
         if (warns && warns.length) { const p = document.createElement("p"); p.className = "hint"; p.textContent = "⚠️ " + warns.join(" / "); livePane.appendChild(p); }
         if (mode === "sheet") { const p = document.createElement("p"); p.className = "hint"; p.textContent = `${data.items.length}개 컷 감지`; livePane.appendChild(p); }
-      } catch (e) { livePane.innerHTML = `<p class="hint">미리보기 실패: ${e.message}</p>`; }
-    }, 280);
+      } catch (e) { livePane.innerHTML = `<p class="hint">미리보기 실패: ${esc(e.message)}</p>`; }
+    }, 220);
   }
 
   function renderReorder() {
     if (!reorder) return;
     reorder.innerHTML = "";
     st.files.forEach((f, i) => {
-      const d = document.createElement("div"); d.className = "rthumb"; d.draggable = true;
-      d.innerHTML = `<img src="${URL.createObjectURL(f)}" alt=""/><span class="rn">${i + 1}</span>`;
-      d.addEventListener("click", () => { st.live = i; updatePreview(); });
+      const d = document.createElement("div");
+      d.className = "rthumb" + (i === st.live ? " active" : "");
+      d.draggable = true;
+      d.innerHTML = `<img src="${URL.createObjectURL(f)}" alt=""/><span class="rn">${i + 1}</span><button type="button" class="rdel" aria-label="이미지 삭제">×</button>`;
+      d.querySelector(".rdel").addEventListener("click", (e) => {
+        e.stopPropagation();
+        st.files.splice(i, 1);
+        if (st.live >= st.files.length) st.live = Math.max(0, st.files.length - 1);
+        if (upCount) upCount.textContent = st.files.length;
+        runBtn.disabled = !st.files.length;
+        if (!st.files.length) dropText.innerHTML = defaultDrop;
+        else dropText.textContent = `${st.files.length}장 선택됨 — 다시 올리면 교체 (Ctrl+V로 추가)`;
+        renderReorder(); updatePreview();
+      });
+      d.addEventListener("click", () => { st.live = i; renderReorder(); updatePreview(); });
       d.addEventListener("dragstart", () => { dragFrom = i; d.classList.add("drag"); });
       d.addEventListener("dragend", () => { dragFrom = -1; qsa(reorder, ".rthumb").forEach((x) => x.classList.remove("drag", "over")); });
       d.addEventListener("dragover", (e) => { e.preventDefault(); d.classList.add("over"); });
@@ -517,15 +651,22 @@ function setupTool(section) {
     });
   }
 
-  function setFiles(files) {
-    if (files.length > MAX) setStatus(status, `최대 ${MAX}장까지입니다. 앞 ${MAX}장만 사용합니다.`, "err");
-    st.files = files.slice(0, MAX); st.live = 0;
+  function setFiles(files, { append = false } = {}) {
+    const merged = append ? [...st.files, ...files] : [...files];
+    if (merged.length > MAX) setStatus(status, `최대 ${MAX}장까지입니다. 앞 ${MAX}장만 사용합니다.`, "err");
+    st.files = merged.slice(0, MAX);
+    st.live = append ? Math.max(0, st.files.length - 1) : 0;
     if (upCount) upCount.textContent = st.files.length;
     runBtn.disabled = !st.files.length;
-    dropText.textContent = st.files.length ? `${st.files.length}장 선택됨 — 다시 올리면 교체` : defaultDrop;
+    if (st.files.length) dropText.textContent = `${st.files.length}장 선택됨 — 다시 올리면 교체 (Ctrl+V로 추가)`;
+    else dropText.innerHTML = defaultDrop;
     renderReorder(); updatePreview();
   }
-  (window.__tools = window.__tools || {})[section.id] = setFiles;  // 다른 도구에서 결과를 이 도구로 이관
+  (window.__tools = window.__tools || {})[section.id] = (files) => setFiles(files, { append: false });
+  (window.__toolPaste = window.__toolPaste || {})[section.id] = (files) => {
+    setFiles(files, { append: true });
+    setStatus(status, `📋 클립보드 이미지 ${files.length}장 붙여넣기 완료 — 미리보기 자동 처리 중`, "ok");
+  };
 
   if (outline && outlineVal) outline.addEventListener("input", () => { outlineVal.textContent = outline.value; updatePreview(); });
   [el(".opt-platform"), el(".opt-removebg"), el(".opt-rows"), el(".opt-cols")].forEach((c) => c && c.addEventListener("change", updatePreview));
@@ -572,14 +713,26 @@ function setupTool(section) {
 // CHECKER — 검수 · 미리보기 (브라우저에서 검증, 서버 무관 · 이미지를 수정하지 않음)
 // ============================================================================
 (function setupChecker() {
-  let items = [], bg = "checker", current = [];
+  let items = [], bg = "checker", current = [], chkDragFrom = -1;
+  let lastServerReport = null, serverFilter = "all", lastSpec = null;
   const grid = $("chkGrid"), box = $("chkBox"), preview = $("chkPreview"), platSel = $("chkPlatform"), chkList = $("chkList");
+  const srvStatus = $("chkServerStatus"), srvSummary = $("chkServerSummary"), srvFilterBar = $("chkServerFilter");
+  const srvTableWrap = $("chkServerTableWrap"), srvRevalBtn = $("chkServerRevalidate");
+  const iphoneEl = qs(preview, ".iphone"), themeToggle = $("chkThemeToggle");
+
+  function syncThemeToggle(isDark) {
+    if (iphoneEl) iphoneEl.classList.toggle("iphone-dark", isDark);
+    if (themeToggle) {
+      qsa(themeToggle, "button").forEach((b) => b.classList.toggle("active", (b.dataset.theme === "dark") === isDark));
+    }
+  }
   function applyChatBg(val) {  // 폰 채팅 배경 (checker | hex 색)
     const c = qs(preview, ".i-chat"); if (!c) return;
     c.classList.remove("chat-checker", "chat-dark"); c.style.background = "";
     if (val === "checker") c.classList.add("chat-checker");
     else if (val === "#000000") c.classList.add("chat-dark");
     else c.style.background = val;
+    syncThemeToggle(val === "#000000");
   }
   function applyCellBg(cell, val) {
     cell.classList.remove("checker", "light", "dark");
@@ -672,24 +825,41 @@ function setupTool(section) {
              pass: items.filter((i) => !i.issues.length).length, consist: doms.length >= 3 };
   }
   function render(spec) {
+    lastSpec = spec;
     const met = setMetrics();
     grid.innerHTML = "";
     items.forEach((it, idx) => {
       const ok = !it.issues.length;
       const cell = document.createElement("div");
       cell.className = "cell" + (ok ? " pass" : " fail");
+      cell.draggable = true;
       const sw = it.dom ? `<span class="dom-sw" style="background:rgb(${it.dom.join(",")})" title="대표색"></span>` : "";
       const mark = met.outlier.has(idx) ? `<span class="out-mark" title="세트 색감에서 튀는 이미지">색 튐</span>` : "";
       const dupMark = met.dup.has(idx) ? `<span class="dup-mark" title="다른 컷과 거의 동일(중복)">중복</span>` : "";
       const holeMark = it.hole ? `<span class="hole-mark" title="내부에 채색 안 된(투명) 구멍 의심">미채색?</span>` : "";
       cell.innerHTML = `<span class="chk-badge">${ok ? "✓" : "!"}</span>${mark}${dupMark}${holeMark}` +
         `<img class="thumb" src="${it.url}" alt=""/>` +
-        `<div class="cap${ok ? "" : " fail-cap"}" title="${it.issues.join(" / ").replace(/"/g, "&quot;")}">${sw}${ok ? it.name : it.issues[0]}</div>`;
+        `<div class="cap${ok ? "" : " fail-cap"}" title="${it.issues.join(" / ").replace(/"/g, "&quot;")}">${sw}${esc(ok ? it.name : it.issues[0])}</div>`;
       applyCellBg(cell, bg);
       cell.addEventListener("click", () => { $("chkPreviewImg").src = it.url; preview.hidden = false; });
+      cell.addEventListener("dragstart", () => { chkDragFrom = idx; cell.classList.add("drag"); });
+      cell.addEventListener("dragend", () => { chkDragFrom = -1; qsa(grid, ".cell").forEach((x) => x.classList.remove("drag", "over")); });
+      cell.addEventListener("dragover", (e) => { e.preventDefault(); cell.classList.add("over"); });
+      cell.addEventListener("dragleave", () => cell.classList.remove("over"));
+      cell.addEventListener("drop", (e) => {
+        e.preventDefault();
+        if (chkDragFrom >= 0 && chkDragFrom !== idx) {
+          const [mIt] = items.splice(chkDragFrom, 1); items.splice(idx, 0, mIt);
+          if (current.length === items.length) {
+            const [mFile] = current.splice(chkDragFrom, 1); current.splice(idx, 0, mFile);
+          }
+          render(lastSpec || spec);
+        }
+      });
       grid.appendChild(cell);
     });
     box.hidden = !items.length;  // preview(폰)는 항상 표시
+    if (items.length && !$("chkPreviewImg").getAttribute("src")) $("chkPreviewImg").src = items[0].url;
     renderChecklist(spec, met);
   }
 
@@ -721,25 +891,177 @@ function setupTool(section) {
   }
   const showChecklist = async () => renderChecklist((await getSpecs())[platSel.value]);
 
-  async function run(files) { const { spec, out } = await inspect(files); items = out; render(spec); }
+  const STATUS_META = {
+    pass: { cls: "pass", text: "PASS" },
+    warn: { cls: "warn", text: "WARN" },
+    fail: { cls: "fail", text: "FAIL" },
+  };
+  const badgeHtml = (status) => {
+    const m = STATUS_META[status] || STATUS_META.warn;
+    return `<span class="vbadge ${m.cls}">${m.text}</span>`;
+  };
+
+  function resetServerPanel() {
+    lastServerReport = null;
+    if (srvRevalBtn) srvRevalBtn.disabled = true;
+    if (srvSummary) { srvSummary.innerHTML = ""; srvSummary.hidden = true; }
+    if (srvFilterBar) srvFilterBar.hidden = true;
+    if (srvTableWrap) { srvTableWrap.innerHTML = ""; srvTableWrap.hidden = true; }
+    if (srvStatus) setStatus(srvStatus, "이미지를 올리면 서버가 파일 형식·해상도·용량·투명 배경·DPI·안전 여백을 자동 검수합니다.");
+  }
+
+  function renderServerTable() {
+    if (!lastServerReport || !srvTableWrap) return;
+    const data = lastServerReport;
+    const matchFilter = (st) => {
+      if (serverFilter === "fail") return st === "fail";
+      if (serverFilter === "issue") return st === "fail" || st === "warn";
+      return true;
+    };
+    const rows = [];
+    const cc = data.count_check;
+    if (cc && matchFilter(cc.status)) {
+      rows.push(
+        `<tr class="val-row val-${esc(cc.status)}">` +
+          `<td>${esc(cc.label)}</td>` +
+          `<td class="val-actual">${esc(cc.actual)}</td>` +
+          `<td>${esc(cc.expected)}</td>` +
+          `<td>${badgeHtml(cc.status)}</td>` +
+          `<td class="val-msg">${esc(cc.message)}</td>` +
+        `</tr>`
+      );
+    }
+    (data.items || []).forEach((item, idx) => {
+      const checks = (item.checks || []).filter((c) => matchFilter(c.status));
+      if (!checks.length) return;
+      const itemStatus = !item.passed ? "fail" : (item.summary && item.summary.warnings > 0 ? "warn" : "pass");
+      const m = item.meta || {};
+      const metaParts = [];
+      if (m.width && m.height) metaParts.push(`${m.width}×${m.height}px`);
+      if (m.size_kb != null) metaParts.push(`${m.size_kb}KB`);
+      if (m.format) metaParts.push(m.format);
+      if (m.dpi) metaParts.push(`${m.dpi}dpi`);
+      rows.push(
+        `<tr class="val-file-row"><td colspan="5">` +
+          `${badgeHtml(itemStatus)} ${esc(item.filename || `#${idx + 1}`)}` +
+          (metaParts.length ? `<span class="val-file-meta">${esc(metaParts.join(" · "))}</span>` : "") +
+        `</td></tr>`
+      );
+      checks.forEach((c) => {
+        rows.push(
+          `<tr class="val-row val-${esc(c.status)}">` +
+            `<td>${esc(c.label)}</td>` +
+            `<td class="val-actual">${esc(c.actual)}</td>` +
+            `<td>${esc(c.expected)}</td>` +
+            `<td>${badgeHtml(c.status)}</td>` +
+            `<td class="val-msg">${esc(c.message)}</td>` +
+          `</tr>`
+        );
+      });
+    });
+    if (!rows.length) {
+      srvTableWrap.innerHTML = `<p class="val-empty-msg">선택한 필터 조건에 해당하는 항목이 없습니다.</p>`;
+    } else {
+      srvTableWrap.innerHTML =
+        `<table class="val-table">` +
+          `<thead><tr><th>검수 항목</th><th>실제 값</th><th>규격 기준</th><th>상태</th><th>상세 메시지</th></tr></thead>` +
+          `<tbody>${rows.join("")}</tbody>` +
+        `</table>`;
+    }
+    srvTableWrap.hidden = false;
+  }
+
+  function renderServerReport(data) {
+    lastServerReport = data;
+    const sum = data.summary || {};
+    const warnChecks = (data.items || []).reduce((acc, it) => acc + ((it.summary && it.summary.warnings) || 0), 0)
+      + (data.count_check && data.count_check.status === "warn" ? 1 : 0);
+    const failChecks = (data.items || []).reduce((acc, it) => acc + ((it.summary && it.summary.failed) || 0), 0)
+      + (data.count_check && data.count_check.status === "fail" ? 1 : 0);
+    const overallStatus = !data.passed ? "fail" : (warnChecks > 0 ? "warn" : "pass");
+    if (srvSummary) {
+      srvSummary.innerHTML =
+        badgeHtml(overallStatus) +
+        `<span class="val-stat-chip">파일 통과 <b>${sum.passed_files ?? 0}</b> / ${sum.total_files ?? 0}</span>` +
+        `<span class="val-stat-chip">실패 파일 <b>${sum.failed_files ?? 0}</b></span>` +
+        `<span class="val-stat-chip">실패 항목 <b>${failChecks}</b></span>` +
+        `<span class="val-stat-chip">경고 항목 <b>${warnChecks}</b></span>` +
+        `<span class="val-stat-chip">권장 개수 <b>${sum.expected_count ?? "-"}</b>장</span>`;
+      srvSummary.hidden = false;
+    }
+    if (srvFilterBar) srvFilterBar.hidden = false;
+    if (srvStatus) {
+      if (overallStatus === "pass") setStatus(srvStatus, `✅ ${data.label || data.platform} 서버 규격 검수 통과`, "ok");
+      else if (overallStatus === "warn") setStatus(srvStatus, `⚠️ 규격 통과(경고 ${warnChecks}건 확인 필요)`);
+      else setStatus(srvStatus, `❌ 규격 미달 항목 ${failChecks}건 — 아래 빨간색 항목을 수정하세요`, "err");
+    }
+    renderServerTable();
+  }
+
+  async function runServerValidate(files) {
+    if (!files || !files.length || !srvStatus) return;
+    if (srvRevalBtn) srvRevalBtn.disabled = true;
+    setStatus(srvStatus, `서버 규격 검수 중… (${files.length}장 → POST /api/validate)`);
+    const fd = new FormData();
+    fd.append("platform", platSel.value);
+    files.forEach((f) => fd.append("files", f, f.name || "emote.png"));
+    try {
+      const res = await fetch("/api/validate", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "서버 검수 실패");
+      renderServerReport(data);
+    } catch (e) {
+      if (srvSummary) srvSummary.hidden = true;
+      if (srvFilterBar) srvFilterBar.hidden = true;
+      if (srvTableWrap) srvTableWrap.hidden = true;
+      setStatus(srvStatus, "⚠️ 서버 검수 오류: " + e.message, "err");
+    } finally {
+      if (srvRevalBtn) srvRevalBtn.disabled = !current.length;
+    }
+  }
+
+  if (srvFilterBar) {
+    qsa(srvFilterBar, ".vf").forEach((btn) => btn.addEventListener("click", () => {
+      qsa(srvFilterBar, ".vf").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      serverFilter = btn.dataset.filter || "all";
+      renderServerTable();
+    }));
+  }
+  if (srvRevalBtn) srvRevalBtn.addEventListener("click", () => { if (current.length) runServerValidate(current); });
+
+  async function run(files) {
+    const [{ spec, out }] = await Promise.all([inspect(files), runServerValidate(files)]);
+    items = out;
+    render(spec);
+  }
 
   wireDropzone($("chkZone"), $("chkInput"), async (files) => {
     current = files; $("chkText").textContent = `${files.length}개 검사 중…`;
-    await run(files); $("chkText").textContent = `${files.length}개 검사됨 — 다시 올리면 교체`;
+    await run(files); $("chkText").textContent = `${files.length}개 검사됨 — 다시 올리면 교체 (Ctrl+V로 추가)`;
   });
   platSel.addEventListener("change", () => { showChecklist(); if (current.length) run(current); });
   showChecklist();  // 진입 시 기본 플랫폼 체크리스트 표시
   $("chkReset").addEventListener("click", () => {
     items = []; current = []; grid.innerHTML = ""; box.hidden = true;
     $("chkPreviewImg").removeAttribute("src");  // 폰은 유지하고 스티커만 비움
-    $("chkText").textContent = "검사할 이모티콘 PNG를 끌어놓거나 클릭 (여러 장)";
+    $("chkText").innerHTML = '검사할 이모티콘 PNG를 끌어놓거나 클릭 · <kbd class="kbd">Ctrl+V</kbd> 붙여넣기 (여러 장)';
     showChecklist();  // 체크리스트를 미검사 상태로 되돌림
+    resetServerPanel();
   });
   qsa($("chatBgPicker"), ".cbp").forEach((chip) => chip.addEventListener("click", () => {
     qsa($("chatBgPicker"), ".cbp").forEach((c) => c.classList.remove("active"));
     chip.classList.add("active");
     setBg(chip.dataset.bg);
   }));
+  if (themeToggle) {
+    qsa(themeToggle, "button").forEach((btn) => btn.addEventListener("click", () => {
+      const dark = btn.dataset.theme === "dark";
+      const targetBg = dark ? "#000000" : "#ffffff";
+      qsa($("chatBgPicker"), ".cbp").forEach((c) => c.classList.toggle("active", c.dataset.bg === targetBg));
+      setBg(targetBg);
+    }));
+  }
 
   // 다른 탭(도구 결과)에서 이미지를 검수로 원클릭 이관
   window.__sendToChecker = async (files, platform) => {
@@ -749,7 +1071,13 @@ function setupTool(section) {
     current = files;
     $("chkText").textContent = `${files.length}개 검사 중…`;
     await run(files);
-    $("chkText").textContent = `${files.length}개 검사됨 — 다시 올리면 교체`;
+    $("chkText").textContent = `${files.length}개 검사됨 — 다시 올리면 교체 (Ctrl+V로 추가)`;
+  };
+  window.__checkerPaste = async (files) => {
+    current = [...current, ...files];
+    $("chkText").textContent = `${current.length}개 검사 중…`;
+    await run(current);
+    $("chkText").textContent = `${current.length}개 검사됨 (클립보드 추가됨) — 다시 올리면 교체`;
   };
 })();
 
@@ -769,10 +1097,15 @@ function setupTool(section) {
     } catch { /* 모션 로드 실패해도 기본 bounce */ }
   })();
   fps.addEventListener("input", () => (fpsVal.textContent = fps.value));
-  wireDropzone(zone, input, (files) => {
-    file = files[0]; src.src = URL.createObjectURL(file); src.hidden = false;
+  const setAnimFile = (f) => {
+    file = f; src.src = URL.createObjectURL(file); src.hidden = false;
     text.textContent = file.name; runBtn.disabled = false;
-  });
+  };
+  wireDropzone(zone, input, (files) => setAnimFile(files[0]));
+  window.__animPaste = (files) => {
+    setAnimFile(files[0]);
+    setStatus(status, "📋 클립보드 이미지를 불러왔습니다.", "ok");
+  };
   runBtn.addEventListener("click", async () => {
     if (!file) return;
     runBtn.disabled = true; setStatus(status, "움직이는 중…");
@@ -995,4 +1328,45 @@ if ("serviceWorker" in navigator) {
   modal.addEventListener("click", (e) => { if (e.target === modal) closeTour(); });
   if (open) open.addEventListener("click", openTour);
   try { if (!localStorage.getItem("tourSeen")) openTour(); } catch { /* noop */ }
+})();
+
+// ============================================================================
+// 전역 클립보드 이미지 붙여넣기 (Ctrl+V / Cmd+V)
+// ============================================================================
+(function setupClipboardPaste() {
+  document.addEventListener("paste", (e) => {
+    const cd = e.clipboardData;
+    if (!cd || !cd.items) return;
+    const rawImages = [];
+    for (let i = 0; i < cd.items.length; i++) {
+      const item = cd.items[i];
+      if (item.kind === "file" && item.type && item.type.startsWith("image/")) {
+        const f = item.getAsFile();
+        if (f) rawImages.push(f);
+      }
+    }
+    if (!rawImages.length) return;
+    const activeView = document.querySelector(".view:not(.hidden)");
+    if (!activeView) return;
+    const ts = new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14);
+    const files = rawImages.map((f, idx) => {
+      const ext = (f.type.split("/")[1] || "png").replace("jpeg", "jpg");
+      const name = f.name && f.name !== "image.png" ? f.name : `clipboard-${ts}-${idx + 1}.${ext}`;
+      return new File([f], name, { type: f.type || "image/png" });
+    });
+    const vid = activeView.id;
+    if (window.__toolPaste && window.__toolPaste[vid]) {
+      e.preventDefault();
+      window.__toolPaste[vid](files);
+    } else if (vid === "view-check" && window.__checkerPaste) {
+      e.preventDefault();
+      window.__checkerPaste(files);
+    } else if (vid === "view-create" && window.__createPaste) {
+      e.preventDefault();
+      window.__createPaste(files);
+    } else if (vid === "view-animate" && window.__animPaste) {
+      e.preventDefault();
+      window.__animPaste(files);
+    }
+  });
 })();
