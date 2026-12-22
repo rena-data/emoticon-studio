@@ -11,10 +11,41 @@ main/tab 는 대표 슬롯 PNG를 같은 render() 로 다시 그려 만든다(�
 import io
 import math
 import zipfile
+from pathlib import Path
 
-from PIL import Image, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, UnidentifiedImageError
 
 from .specs import Spec
+
+# 디컴프레션 폭탄(거대 이미지 OOM) 방지 상한
+_MAX_PIXELS = 40_000_000  # ~6324×6324
+_MAX_GRID_DIM = 20
+
+
+class InvalidImageError(ValueError):
+    """손상되었거나 지원하지 않는 이미지 바이트."""
+
+
+def open_image(raw_bytes: bytes) -> Image.Image:
+    """바이트 → EXIF 방향 보정된 PIL Image. 손상/초과 픽셀 시 InvalidImageError."""
+    if not raw_bytes:
+        raise InvalidImageError("빈 이미지 파일입니다.")
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as opened:
+            w, h = opened.size
+            if w <= 0 or h <= 0 or (w * h) > _MAX_PIXELS:
+                raise InvalidImageError(f"이미지 해상도가 허용 범위(최대 {_MAX_PIXELS:,}px)를 초과합니다.")
+            opened.load()
+            img = ImageOps.exif_transpose(opened)
+            return img.copy()
+    except InvalidImageError:
+        raise
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError, ValueError) as e:
+        raise InvalidImageError("손상되었거나 올바르지 않은 이미지 파일입니다.") from e
+
+
+def _open_rgba(raw_bytes: bytes) -> Image.Image:
+    return open_image(raw_bytes).convert("RGBA")
 
 
 # --- 배경 제거 (rembg, 선택 의존성 — 지연 임포트) -----------------------------
@@ -36,20 +67,20 @@ def _corners_uniform(img: Image.Image, tol: int = 24) -> bool:
 
 def _edge_bg_remove(img: Image.Image, thresh: int = 60) -> Image.Image:
     """가장자리에서 연결된 배경색만 투명 처리 — 내부(텍스트·선) 픽셀은 원본 그대로 보존.
-    솔리드/단색 배경 이모티콘에 적합하며 rembg(AI) 없이 동작해 텍스트를 깨뜨리지 않는다."""
-    import numpy as np
-    from PIL import ImageDraw
+    솔리드/단색 배경 이모티콘에 적합하며 rembg(AI)·numpy 없이 순수 Pillow로 동작해 텍스트를 깨뜨리지 않는다."""
     img = img.convert("RGBA")
     w, h = img.size
     work = img.convert("RGB")
     sent = (1, 254, 2)  # 이미지에 거의 없는 센티넬 색으로 배경 영역만 칠함
     for seed in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
         ImageDraw.floodfill(work, seed, sent, thresh=thresh)
-    wa = np.asarray(work)
-    bgmask = (wa[:, :, 0] == sent[0]) & (wa[:, :, 1] == sent[1]) & (wa[:, :, 2] == sent[2])
-    arr = np.array(img)
-    arr[bgmask, 3] = 0  # 배경만 투명, 나머지 픽셀은 원본 유지
-    return Image.fromarray(arr)  # 4채널 uint8 → RGBA 자동 추론
+    diff = ImageChops.difference(work, Image.new("RGB", (w, h), sent))
+    r, g, b = diff.split()
+    any_diff = ImageChops.lighter(ImageChops.lighter(r, g), b)
+    keep_mask = any_diff.point(lambda v: 255 if v > 0 else 0)
+    out = img.copy()
+    out.putalpha(ImageChops.darker(img.getchannel("A"), keep_mask))
+    return out
 
 
 def _has_alpha(img: Image.Image) -> bool:
@@ -60,9 +91,9 @@ def _has_alpha(img: Image.Image) -> bool:
 
 
 def prepare(raw_bytes: bytes, remove_bg: str = "auto") -> tuple[Image.Image, list[str]]:
-    """열기 → (필요시) 배경 제거 → 콘텐츠(알파) 기준 트림. 트림된 RGBA 반환."""
+    """열기(EXIF 보정) → (필요시) 배경 제거 → 콘텐츠(알파) 기준 트림. 트림된 RGBA 반환."""
     warnings: list[str] = []
-    img = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+    img = _open_rgba(raw_bytes)
 
     has_alpha = _has_alpha(img)
     want_remove = remove_bg == "on" or (remove_bg == "auto" and not has_alpha)
@@ -190,7 +221,7 @@ def animate(raw_bytes: bytes, motion: str = "bounce", size: tuple[int, int] = (3
         elif motion == "fade":
             a = 0.35 + 0.65 * abs(math.sin(t * math.pi))
             r = base.copy()
-            r.putalpha(base.getchannel("A").point(lambda p: int(p * a)))
+            r.putalpha(base.getchannel("A").point(lambda p, factor=a: int(p * factor)))
             f.alpha_composite(r, (ox, oy))
         else:  # bounce (기본)
             f.alpha_composite(base, (ox, oy + round(-abs(math.sin(t * 2 * math.pi)) * ch * 0.10)))
@@ -267,7 +298,8 @@ def _bands(mask: list[bool]) -> list[tuple[int, int]]:
         if v and start is None:
             start = i
         elif not v and start is not None:
-            bands.append((start, i)); start = None
+            bands.append((start, i))
+            start = None
     if start is not None:
         bands.append((start, len(mask)))
     return bands
@@ -290,7 +322,11 @@ def split_sheet(raw_bytes: bytes, rows: int | None = None, cols: int | None = No
     rows·cols 지정 시 균등 분할, 미지정 시 투명 거터(gutter)로 자동 분리.
     각 컷은 알파 기준으로 트림한다. min_cell 보다 작은 조각은 노이즈로 버린다.
     """
-    img = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+    if rows is not None and (rows < 1 or rows > _MAX_GRID_DIM):
+        raise ValueError(f"rows 는 1~{_MAX_GRID_DIM} 사이여야 합니다.")
+    if cols is not None and (cols < 1 or cols > _MAX_GRID_DIM):
+        raise ValueError(f"cols 는 1~{_MAX_GRID_DIM} 사이여야 합니다.")
+    img = _open_rgba(raw_bytes)
     W, H = img.size
     cells: list[bytes] = []
 
@@ -299,7 +335,9 @@ def split_sheet(raw_bytes: bytes, rows: int | None = None, cols: int | None = No
         if bb:
             cell = cell.crop(bb)
         if cell.width >= min_cell and cell.height >= min_cell:
-            b = io.BytesIO(); cell.save(b, format="PNG"); cells.append(b.getvalue())
+            b = io.BytesIO()
+            cell.save(b, format="PNG")
+            cells.append(b.getvalue())
 
     if rows and cols:
         for r in range(rows):
@@ -320,20 +358,21 @@ def split_sheet(raw_bytes: bytes, rows: int | None = None, cols: int | None = No
 
 
 # --- ZIP 패키징 (stdlib zipfile) ----------------------------------------------
+def _safe_zip_name(name: str) -> str:
+    """ZIP 슬립(경로 탈출) 방지용 안전한 단일 파일명 추출."""
+    base = Path(name.replace("\\", "/")).name
+    if not base or base in (".", ".."):
+        raise ValueError(f"올바르지 않은 파일명입니다: {name!r}")
+    return base
+
+
 def build_zip(spec: Spec | None, files: dict[str, bytes], main_source: bytes | None = None) -> bytes:
     """files: {파일명: PNG bytes}. spec=None 이면 원본 모드(대표/탭·체크리스트 없이 파일만)."""
-    if spec is None:
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-            for name in sorted(files):
-                z.writestr(name, files[name])
-        return buf.getvalue()
-
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for name in sorted(files):
-            z.writestr(name, files[name])
-        if main_source and (spec.main or spec.tab):
+            z.writestr(_safe_zip_name(name), files[name])
+        if spec is not None and main_source and (spec.main or spec.tab):
             src, _ = prepare(main_source, remove_bg="off")  # 이미 투명 규격 PNG → 트림만
             if spec.main:
                 data, _ = render(src, spec.main, spec.margin, spec.dpi)
@@ -353,7 +392,9 @@ if __name__ == "__main__":
     def _blob(size=(500, 400), pos=(60, 40, 300, 280), bg=None) -> bytes:
         im = Image.new("RGBA", size, (bg or (0, 0, 0, 0)))
         ImageDraw.Draw(im).ellipse(list(pos), fill=(230, 120, 90, 255))
-        b = io.BytesIO(); im.save(b, format="PNG"); return b.getvalue()
+        b = io.BytesIO()
+        im.save(b, format="PNG")
+        return b.getvalue()
 
     transparent_png = _blob()
     for key, spec in PLATFORMS.items():
@@ -381,7 +422,9 @@ if __name__ == "__main__":
         for c in range(3):
             x, y = 20 + c * 200, 20 + r * 200
             d.ellipse([x, y, x + 160, y + 160], fill=(90, 160, 230, 255))
-    sb = io.BytesIO(); sheet.save(sb, format="PNG"); sheet_bytes = sb.getvalue()
+    sb = io.BytesIO()
+    sheet.save(sb, format="PNG")
+    sheet_bytes = sb.getvalue()
     assert len(split_sheet(sheet_bytes)) == 6, "자동 분리 6컷"
     assert len(split_sheet(sheet_bytes, rows=2, cols=3)) == 6, "균등 분할 6컷"
 
