@@ -252,7 +252,11 @@
           </div>
           <div class="dropzone" id="genZone">
             <input type="file" id="genInput" accept="image/png,image/jpeg,image/webp" multiple hidden />
-            <p id="genZoneText">생성한 이미지들을 끌어놓거나 클릭해서 선택</p>
+            <p id="genZoneText">생성한 이미지들을 끌어놓거나 클릭해서 선택 · <kbd class="kbd">Ctrl+V</kbd> 붙여넣기</p>
+          </div>
+          <div class="reorder-box" id="cGenReorderBox" hidden>
+            <div class="reorder-head">🗂 업로드 슬롯 순서 <small>드래그로 순서 변경 · 변환 시 이 순서대로 01, 02 … 번호 부여</small></div>
+            <div class="reorder" id="cGenReorder"></div>
           </div>
           <button class="btn primary" id="processBtn" disabled>규격에 맞게 변환</button>
           <p class="status" id="processStatus"></p>
@@ -288,7 +292,7 @@
         <div class="step"><span class="step-n">1</span><div class="step-body">
           <h4>시트 이미지 업로드 <small>여러 장 가능</small></h4>
           <div class="dropzone tool-drop"><input type="file" class="tool-input" accept="image/png,image/jpeg,image/webp" multiple hidden />
-            <p class="tool-drop-text">그리드 시트 이미지를 끌어놓거나 클릭</p></div>
+            <p class="tool-drop-text">그리드 시트 이미지를 끌어놓거나 클릭 · <kbd class="kbd">Ctrl+V</kbd> 붙여넣기</p></div>
           <span class="counter"><b class="up-count">0</b>장 업로드됨</span>
         </div></div>
         <div class="step"><span class="step-n">2</span><div class="step-body">
@@ -331,13 +335,27 @@
         <div class="step"><span class="step-n">1</span><div class="step-body">
           <h4>이미지 업로드 <small>최대 32장</small></h4>
           <div class="dropzone tool-drop"><input type="file" class="tool-input" accept="image/png,image/jpeg,image/webp" multiple hidden />
-            <p class="tool-drop-text">배경을 지울 이미지들을 끌어놓거나 클릭</p></div>
+            <p class="tool-drop-text">배경을 지울 이미지들을 끌어놓거나 클릭 · <kbd class="kbd">Ctrl+V</kbd> 클립보드 즉시 처리</p></div>
           <span class="counter"><b class="up-count">0</b> / 32 업로드됨</span>
         </div></div>
         <div class="step"><span class="step-n">2</span><div class="step-body">
           <h4>미리보기 &amp; 적용</h4>
-          <div class="preview-head">미리보기 <span class="bgtoggle live-bg"><button class="chip active" data-bg="checker">체커</button><button class="chip" data-bg="light">라이트</button><button class="chip" data-bg="dark">다크</button></span></div>
-          <div class="live tool-live live-checker"><p class="hint">이미지를 올리면 배경 제거 결과가 여기에 표시됩니다.</p></div>
+          <div class="preview-head">원본 vs 배경 제거 비교 <span class="bgtoggle live-bg"><button class="chip active" data-bg="checker">체커</button><button class="chip" data-bg="light">라이트</button><button class="chip" data-bg="dark">다크</button></span></div>
+          <div class="live tool-live live-checker"><p class="hint">이미지를 올리거나 <kbd class="kbd">Ctrl+V</kbd>로 붙여넣으면 원본/배경 제거 비교 슬라이더가 여기에 표시됩니다.</p></div>
+          <div class="bg-chat-box hidden" id="bgChatBox">
+            <div class="bg-chat-head">
+              <span>💬 메신저 말풍선 미리보기 <small>배경 제거 결과를 라이트·다크 채팅방에서 확인</small></span>
+              <div class="chat-theme-toggle" id="bgChatToggle" role="group" aria-label="메신저 테마 전환">
+                <button type="button" class="active" data-theme="light">☀️ 라이트</button>
+                <button type="button" data-theme="dark">🌙 다크</button>
+              </div>
+            </div>
+            <div class="bg-chat-stage" id="bgChatStage">
+              <div class="bg-bubble them">방금 만든 이모티콘 배경 잘 따졌어?</div>
+              <div class="bg-chat-sticker"><img id="bgChatImg" alt="배경 제거 이모티콘 미리보기" /></div>
+              <div class="bg-bubble me">완전 깔끔하다! 바로 써도 되겠는데 👍</div>
+            </div>
+          </div>
           <div class="reorder-box">
             <div class="reorder-head">🗂 이미지 목록 <small>드래그로 순서 변경 · 클릭하면 위 미리보기에 표시</small></div>
             <div class="reorder tool-reorder"></div>
@@ -365,7 +383,7 @@
         <div class="step"><span class="step-n">1</span><div class="step-body">
           <h4>이미지 업로드 <small>최대 32장 · 투명 PNG 권장</small></h4>
           <div class="dropzone tool-drop"><input type="file" class="tool-input" accept="image/png,image/jpeg,image/webp" multiple hidden />
-            <p class="tool-drop-text">투명 PNG 이미지를 끌어놓거나 클릭</p></div>
+            <p class="tool-drop-text">투명 PNG 이미지를 끌어놓거나 클릭 · <kbd class="kbd">Ctrl+V</kbd> 붙여넣기</p></div>
           <span class="counter"><b class="up-count">0</b> / 32 업로드됨</span>
         </div></div>
         <div class="step"><span class="step-n">2</span><div class="step-body">
@@ -403,7 +421,7 @@
         <div class="step"><span class="step-n">1</span><div class="step-body">
           <h4>이미지 업로드 <small>최대 32장</small></h4>
           <div class="dropzone tool-drop"><input type="file" class="tool-input" accept="image/png,image/jpeg,image/webp" multiple hidden />
-            <p class="tool-drop-text">규격을 맞출 이미지들을 끌어놓거나 클릭</p></div>
+            <p class="tool-drop-text">규격을 맞출 이미지들을 끌어놓거나 클릭 · <kbd class="kbd">Ctrl+V</kbd> 붙여넣기</p></div>
           <span class="counter"><b class="up-count">0</b> / 32 업로드됨</span>
         </div></div>
         <div class="step"><span class="step-n">2</span><div class="step-body">
@@ -578,24 +596,46 @@
           </label>
         </div>
         <div class="dropzone" id="chkZone"><input type="file" id="chkInput" accept="image/png,image/jpeg,image/webp" multiple hidden />
-          <p id="chkText">검사할 이모티콘 PNG를 끌어놓거나 클릭 (여러 장)</p></div>
+          <p id="chkText">검사할 이모티콘 PNG를 끌어놓거나 클릭 · <kbd class="kbd">Ctrl+V</kbd> 붙여넣기 (여러 장)</p></div>
         <div id="chkList" class="chk-list"></div>
+        <div id="chkServerPanel" class="val-panel">
+          <div class="val-head">
+            <div class="val-title-row">
+              <h4>🛡️ 서버 플랫폼 규격 검수 <small class="val-endpoint">POST /api/validate</small></h4>
+              <button type="button" class="btn sm" id="chkServerRevalidate" disabled>🔄 서버 재검수</button>
+            </div>
+            <p class="status val-status" id="chkServerStatus">이미지를 올리면 서버가 파일 형식·해상도·용량·투명 배경·DPI·안전 여백을 자동 검수합니다.</p>
+          </div>
+          <div id="chkServerSummary" class="val-summary" hidden></div>
+          <div id="chkServerFilter" class="val-filter" hidden>
+            <button type="button" class="vf active" data-filter="all">전체 항목</button>
+            <button type="button" class="vf" data-filter="fail">실패(Fail)만</button>
+            <button type="button" class="vf" data-filter="issue">경고·실패</button>
+          </div>
+          <div id="chkServerTableWrap" class="val-table-wrap" hidden></div>
+        </div>
         <div class="reorder-box chk-box" id="chkBox" hidden>
           <div class="review-bar">
-            <span class="reorder-head" style="margin:0">🗂 업로드한 이미지 <small>클릭하면 아래 메신저 미리보기에 표시</small></span>
+            <span class="reorder-head" style="margin:0">🗂 업로드한 이미지 <small>드래그로 순서 변경 · 클릭하면 아래 메신저 미리보기에 표시</small></span>
             <button class="btn ghost" id="chkReset">초기화</button>
           </div>
           <div class="grid" id="chkGrid"></div>
         </div>
 
         <div id="chkPreview" class="phone-preview">
-          <p class="preview-caption">📱 메신저 미리보기 <small>실제 표시 크기 · 배경색을 바꿔 가독성 확인</small></p>
-          <div class="chat-bg-picker" id="chatBgPicker">
-            <button class="cbp checker active" data-bg="checker" title="체커(투명 확인)"></button>
-            <button class="cbp" data-bg="#ffffff" style="background:#ffffff" title="흰색"></button>
-            <button class="cbp" data-bg="#000000" style="background:#000000" title="검정"></button>
-            <button class="cbp" data-bg="#b2c7d9" style="background:#b2c7d9" title="카카오톡 하늘색"></button>
-            <button class="cbp" data-bg="#f7d6e0" style="background:#f7d6e0" title="연분홍"></button>
+          <p class="preview-caption">📱 메신저 미리보기 <small>실제 표시 크기 · 라이트/다크 말풍선 및 배경색 전환으로 가독성 확인</small></p>
+          <div class="chat-controls-bar">
+            <div class="chat-theme-toggle" id="chkThemeToggle" role="group" aria-label="메신저 라이트/다크 토글">
+              <button type="button" class="active" data-theme="light">☀️ 라이트</button>
+              <button type="button" data-theme="dark">🌙 다크</button>
+            </div>
+            <div class="chat-bg-picker" id="chatBgPicker">
+              <button class="cbp checker active" data-bg="checker" title="체커(투명 확인)"></button>
+              <button class="cbp" data-bg="#ffffff" style="background:#ffffff" title="흰색"></button>
+              <button class="cbp" data-bg="#000000" style="background:#000000" title="검정"></button>
+              <button class="cbp" data-bg="#b2c7d9" style="background:#b2c7d9" title="카카오톡 하늘색"></button>
+              <button class="cbp" data-bg="#f7d6e0" style="background:#f7d6e0" title="연분홍"></button>
+            </div>
           </div>
           <div class="iphone">
             <div class="dyn-island"></div>
