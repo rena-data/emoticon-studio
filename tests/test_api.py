@@ -1,6 +1,7 @@
 """backend/main.py FastAPI 엔드포인트·보안 헤더·레이트 리미터·에러 처리 통합 테스트."""
 
 import io
+import time
 import zipfile
 
 from conftest import SAMPLE_CHARACTER, make_png
@@ -233,3 +234,55 @@ def test_rate_limiter_enforces_and_preserves_long_windows():
     assert limiter.is_allowed("ip:ep", max_requests=2, window_seconds=60) is False
     limiter.reset()
     assert limiter.is_allowed("ip:ep", max_requests=2, window_seconds=60) is True
+
+
+def test_unexpired_jobs_at_capacity_not_evicted_by_health_or_download(client):
+    png = make_png()
+    now = time.time()
+    for i in range(main_mod._MAX_JOBS):
+        main_mod._JOBS[f"job-{i:03d}"] = {
+            "platform": "original",
+            "files": {"01.png": png},
+            "main_slot": 0,
+            "ts": now - (main_mod._MAX_JOBS - i),
+        }
+    assert len(main_mod._JOBS) == main_mod._MAX_JOBS
+
+    # /health 호출로 만료되지 않은 100개 job 이 삭제되면 안 됨
+    res_health = client.get("/health")
+    assert res_health.status_code == 200
+    assert res_health.json()["jobs_active"] == main_mod._MAX_JOBS
+    assert len(main_mod._JOBS) == main_mod._MAX_JOBS
+
+    # /api/download-zip 호출로도 가장 오래된 job 을 포함해 삭제되면 안 됨
+    res_zip = client.get("/api/download-zip?job_id=job-000")
+    assert res_zip.status_code == 200
+    assert len(main_mod._JOBS) == main_mod._MAX_JOBS
+    assert "job-000" in main_mod._JOBS
+
+    # 기존 job 업데이트(/api/process-images + job_id)에서도 100개 유지
+    res_upd = client.post(
+        "/api/process-images",
+        data={"platform": "original", "job_id": "job-000", "remove_bg": "off"},
+        files=[("files", ("cut.png", png, "image/png"))],
+    )
+    assert res_upd.status_code == 200
+    assert len(main_mod._JOBS) == main_mod._MAX_JOBS
+    assert "job-000" in main_mod._JOBS
+
+
+def test_admin_auth_handles_non_ascii_keys_without_500(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_KEY", "관리자-비밀키-🔑")
+
+    # 일치하는 비ASCII 쿼리 키 → 200
+    res_ok = client.get("/api/admin/stats", params={"key": "관리자-비밀키-🔑"})
+    assert res_ok.status_code == 200
+
+    # 불일치 비ASCII 쿼리 키 → 403 (TypeError/500 금지)
+    res_bad = client.get("/api/admin/stats", params={"key": "틀린-비밀키"})
+    assert res_bad.status_code == 403
+
+    # ASCII ADMIN_KEY 환경에서 비ASCII 쿼리 키 → 403 (TypeError/500 금지)
+    monkeypatch.setenv("ADMIN_KEY", "ascii-secret")
+    res_mixed = client.get("/api/admin/stats", params={"key": "한글키"})
+    assert res_mixed.status_code == 403

@@ -15,7 +15,7 @@ import math
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from .images import InvalidImageError
+from .images import MAX_IMAGE_PIXELS, InvalidImageError
 from .specs import Spec
 
 
@@ -37,11 +37,18 @@ def validate_image(raw_bytes: bytes, spec: Spec, filename: str = "") -> dict:
 
     try:
         with Image.open(io.BytesIO(raw_bytes)) as opened:
+            w, h = opened.size
+            if w <= 0 or h <= 0 or (w * h) > MAX_IMAGE_PIXELS:
+                raise InvalidImageError(
+                    f"이미지 해상도가 허용 범위(최대 {MAX_IMAGE_PIXELS:,}px)를 초과합니다."
+                )
             fmt = (opened.format or "").upper()
             orig_mode = opened.mode
             raw_dpi = opened.info.get("dpi")
             opened.load()
             img = ImageOps.exif_transpose(opened).copy()
+    except InvalidImageError:
+        raise
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError, ValueError) as e:
         raise InvalidImageError("손상되었거나 올바르지 않은 이미지 파일입니다.") from e
 

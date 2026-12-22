@@ -18,7 +18,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, Unidentifie
 from .specs import Spec
 
 # 디컴프레션 폭탄(거대 이미지 OOM) 방지 상한
-_MAX_PIXELS = 40_000_000  # ~6324×6324
+MAX_IMAGE_PIXELS = 40_000_000  # ~6324×6324
+_MAX_PIXELS = MAX_IMAGE_PIXELS
 _MAX_GRID_DIM = 20
 
 
@@ -33,8 +34,8 @@ def open_image(raw_bytes: bytes) -> Image.Image:
     try:
         with Image.open(io.BytesIO(raw_bytes)) as opened:
             w, h = opened.size
-            if w <= 0 or h <= 0 or (w * h) > _MAX_PIXELS:
-                raise InvalidImageError(f"이미지 해상도가 허용 범위(최대 {_MAX_PIXELS:,}px)를 초과합니다.")
+            if w <= 0 or h <= 0 or (w * h) > MAX_IMAGE_PIXELS:
+                raise InvalidImageError(f"이미지 해상도가 허용 범위(최대 {MAX_IMAGE_PIXELS:,}px)를 초과합니다.")
             opened.load()
             img = ImageOps.exif_transpose(opened)
             return img.copy()

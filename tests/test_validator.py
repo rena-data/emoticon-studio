@@ -1,5 +1,8 @@
 """emoticon/validator.py 플랫폼 규격 자동 검수기 테스트."""
 
+import struct
+import zlib
+
 import pytest
 from conftest import make_jpeg, make_png
 
@@ -68,6 +71,24 @@ def test_validate_corrupted_bytes_raises():
     spec = get_spec("kakao_static")
     with pytest.raises(InvalidImageError):
         validate_image(b"not-an-image", spec)
+
+
+def _png_header_only(width: int, height: int) -> bytes:
+    """실제 픽셀 할당 없이 IHDR 헤더만 가진 최소 PNG 바이트 생성."""
+    ihdr_data = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    ihdr_crc = zlib.crc32(b"IHDR" + ihdr_data) & 0xFFFFFFFF
+    ihdr_chunk = struct.pack(">I", len(ihdr_data)) + b"IHDR" + ihdr_data + struct.pack(">I", ihdr_crc)
+    iend_crc = zlib.crc32(b"IEND") & 0xFFFFFFFF
+    iend_chunk = struct.pack(">I", 0) + b"IEND" + struct.pack(">I", iend_crc)
+    return b"\x89PNG\r\n\x1a\n" + ihdr_chunk + iend_chunk
+
+
+def test_validate_rejects_oversized_pixel_bomb_before_load():
+    spec = get_spec("kakao_static")
+    # 7000×7000 = 49,000,000px (> MAX_IMAGE_PIXELS 40,000,000, Pillow 기본 89M 미만)
+    bomb_png = _png_header_only(7000, 7000)
+    with pytest.raises(InvalidImageError, match="허용 범위"):
+        validate_image(bomb_png, spec, filename="bomb.png")
 
 
 def test_validate_pack_count_and_summary():

@@ -181,10 +181,15 @@ _JOB_TTL = 2 * 60 * 60  # 2시간
 _MAX_JOBS = 100
 
 
-def _purge_jobs():
+def _purge_expired_jobs():
     now = time.time()
     for jid in [j for j, v in _JOBS.items() if now - v["ts"] > _JOB_TTL]:
         del _JOBS[jid]
+
+
+def _reserve_job_slot():
+    """신규 job 삽입 직전 호출: 만료된 job 정리 후 상한(_MAX_JOBS)에 도달하면 가장 오래된 job 제거."""
+    _purge_expired_jobs()
     if len(_JOBS) >= _MAX_JOBS:
         oldest = sorted(_JOBS.items(), key=lambda kv: kv[1]["ts"])
         for jid, _ in oldest[: len(_JOBS) - _MAX_JOBS + 1]:
@@ -253,7 +258,7 @@ async def not_found(request: Request, exc):
 @app.get("/health")
 async def health():
     """헬스체크 엔드포인트 (Render/모니터링용, 레이트 리밋 제외)."""
-    _purge_jobs()
+    _purge_expired_jobs()
     return {
         "status": "ok",
         "service": "emoticon-studio",
@@ -433,7 +438,7 @@ async def feedback_ep(request: Request, data: dict):
 def _require_admin(key: str, header_key: str | None = None):
     expected = os.getenv("ADMIN_KEY")
     provided = header_key or key or ""
-    if not expected or not hmac.compare_digest(provided, expected):
+    if not expected or not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
         raise HTTPException(403, "관리자 인증 실패")
 
 
@@ -521,7 +526,7 @@ async def toon_compose_ep(request: Request, files: list[UploadFile] = File(...),
         logger.warning("toon_compose_failed error=%s", e)
         raise HTTPException(422, "캐러셀 합성에 실패했습니다.") from e
 
-    _purge_jobs()
+    _reserve_job_slot()
     job_id = uuid.uuid4().hex
     job = {"platform": "toon", "files": {}, "main_slot": 0, "ts": time.time()}
     items = []
@@ -559,9 +564,10 @@ async def process_images_ep(
         remove_bg = "auto"
     outline_px = max(0, min(int(outline_px), 40))
 
-    _purge_jobs()
+    _purge_expired_jobs()
     job = _JOBS.get(job_id) if job_id else None
     if job is None:
+        _reserve_job_slot()
         job_id = uuid.uuid4().hex
         job = {"platform": platform, "files": {}, "main_slot": main_slot, "ts": time.time()}
         _JOBS[job_id] = job
@@ -639,7 +645,7 @@ async def process_images_ep(
 # --- 4) ZIP 다운로드 ----------------------------------------------------------
 @app.get("/api/download-zip")
 async def download_zip_ep(job_id: str, main_slot: int | None = None):
-    _purge_jobs()
+    _purge_expired_jobs()
     job = _JOBS.get(job_id)
     if not job or not job["files"]:
         raise HTTPException(404, "결과를 찾을 수 없거나 만료되었습니다.")
