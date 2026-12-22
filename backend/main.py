@@ -44,6 +44,7 @@ from emoticon.images import (  # noqa: E402
     process_original,
     split_sheet,
 )
+from emoticon.optimizer import optimize_for_platform  # noqa: E402
 from emoticon.specs import PLATFORMS, get_spec  # noqa: E402
 from emoticon.toon import MAX_PANELS, storyboard  # noqa: E402
 from emoticon.validator import validate_pack  # noqa: E402
@@ -66,6 +67,7 @@ app.add_middleware(
     allow_origins=ALLOWED_ORIGINS,
     allow_methods=["GET", "POST", "HEAD", "OPTIONS"],
     allow_headers=["Content-Type"],
+    expose_headers=["X-Optimize-Actions", "X-Size-KB", "X-Within-Limit", "X-Dimensions"],
 )
 
 # 에러 모니터링(선택): SENTRY_DSN 환경변수가 있고 sentry-sdk가 설치돼 있을 때만 활성화
@@ -310,6 +312,65 @@ async def validate_ep(
         return await asyncio.to_thread(validate_pack, items_in, spec)
     except InvalidImageError as e:
         raise HTTPException(400, str(e)) from e
+
+
+@app.post("/api/optimize")
+async def optimize_ep(
+    request: Request,
+    file: UploadFile = File(...),
+    platform: str = Form(...),
+    kind: str = Form("main"),
+    remove_bg: bool = Form(False),
+    padding_ratio: float = Form(0.06),
+    output_format: str = Form("PNG"),
+    response_mode: str = Form("image"),
+):
+    """단일 이미지를 플랫폼 납품 규격(specs.py)에 맞게 1클릭 자동 보정한다."""
+    _rate_limit(request, "optimize", max_requests=30)
+    _spec_or_400(platform)
+    raw = await _read_image(file, file.filename)
+    try:
+        result = await asyncio.to_thread(
+            optimize_for_platform,
+            raw,
+            platform,
+            kind=kind,
+            remove_bg=remove_bg,
+            padding_ratio=padding_ratio,
+            output_format=output_format,
+        )
+    except (InvalidImageError, ValueError) as e:
+        raise HTTPException(400, str(e)) from e
+
+    fmt = result["format"]
+    media_type = "image/webp" if fmt == "WEBP" else "image/png"
+    ext = "webp" if fmt == "WEBP" else "png"
+
+    if response_mode.lower() == "json":
+        return {
+            "platform": result["platform"],
+            "kind": result["kind"],
+            "format": fmt,
+            "width": result["width"],
+            "height": result["height"],
+            "size_bytes": result["size_bytes"],
+            "size_kb": result["size_kb"],
+            "max_kb": result["max_kb"],
+            "within_limit": result["within_limit"],
+            "actions": result["actions"],
+            "preview": f"data:{media_type};base64," + base64.b64encode(result["bytes"]).decode(),
+        }
+
+    stem = Path(file.filename or "emoticon").stem
+    safe_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem).strip("_") or "emoticon"
+    headers = {
+        "X-Optimize-Actions": ", ".join(result["actions"]),
+        "X-Size-KB": str(result["size_kb"]),
+        "X-Within-Limit": "true" if result["within_limit"] else "false",
+        "X-Dimensions": f"{result['width']}x{result['height']}",
+        "Content-Disposition": f'attachment; filename="{safe_stem}_optimized.{ext}"',
+    }
+    return Response(content=result["bytes"], media_type=media_type, headers=headers)
 
 
 @app.post("/api/animate")

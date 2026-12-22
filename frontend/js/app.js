@@ -806,7 +806,7 @@ function setupTool(section) {
   let lastServerReport = null, serverFilter = "all", lastSpec = null;
   const grid = $("chkGrid"), box = $("chkBox"), preview = $("chkPreview"), platSel = $("chkPlatform"), chkList = $("chkList");
   const srvStatus = $("chkServerStatus"), srvSummary = $("chkServerSummary"), srvFilterBar = $("chkServerFilter");
-  const srvTableWrap = $("chkServerTableWrap"), srvRevalBtn = $("chkServerRevalidate"), srvZipBtn = $("chkServerZipBtn");
+  const srvTableWrap = $("chkServerTableWrap"), srvRevalBtn = $("chkServerRevalidate"), srvOptBtn = $("chkAutoOptimizeBtn"), srvZipBtn = $("chkServerZipBtn");
   const iphoneEl = qs(preview, ".iphone"), themeToggle = $("chkThemeToggle");
 
   function syncThemeToggle(isDark) {
@@ -1021,9 +1021,64 @@ function setupTool(section) {
     }
   }
 
+  function updateAutoOptimizeBtn(report) {
+    if (!srvOptBtn) return;
+    if (!current.length) {
+      srvOptBtn.hidden = true;
+      srvOptBtn.disabled = true;
+      srvOptBtn.classList.remove("is-needed");
+      return;
+    }
+    srvOptBtn.hidden = false;
+    srvOptBtn.disabled = false;
+    const failedCount = report && report.summary ? (report.summary.failed_files || 0) : 0;
+    srvOptBtn.classList.toggle("is-needed", failedCount > 0);
+    srvOptBtn.textContent = failedCount > 0
+      ? `🛠️ 규격 자동 보정 (${failedCount}장)`
+      : "🛠️ 규격 자동 보정";
+    srvOptBtn.title = failedCount > 0
+      ? `규격 미달 이미지 ${failedCount}장을 선택한 플랫폼 규격에 맞게 자동 보정하고 재검수합니다.`
+      : "업로드된 이미지를 선택한 플랫폼 규격에 맞게 자동 보정하고 재검수합니다.";
+  }
+
+  function downloadSingleFile(file) {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = file.name || "optimized.png";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function optimizeSingleFile(file, itemReport) {
+    const needsBgRemove = Boolean(
+      itemReport && (itemReport.checks || []).some((c) => c.id === "transparency" && c.status === "fail")
+    );
+    const fd = new FormData();
+    fd.append("file", file, file.name || "emoticon.png");
+    fd.append("platform", platSel.value);
+    fd.append("kind", "main");
+    fd.append("remove_bg", needsBgRemove ? "true" : "false");
+    const res = await fetch("/api/optimize", { method: "POST", body: fd });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "규격 자동 보정 실패");
+    }
+    const blob = await res.blob();
+    const actions = res.headers.get("X-Optimize-Actions") || "";
+    const sizeKb = res.headers.get("X-Size-KB") || "";
+    const stem = (file.name || "emoticon").replace(/\.[^.]+$/, "");
+    const outFile = new File([blob], `${stem}.png`, { type: blob.type || "image/png" });
+    return { file: outFile, actions, sizeKb };
+  }
+
   function resetServerPanel() {
     lastServerReport = null;
     if (srvRevalBtn) srvRevalBtn.disabled = true;
+    updateAutoOptimizeBtn(null);
     updateServerZipBtn(null, "", 0);
     if (srvSummary) { srvSummary.innerHTML = ""; srvSummary.hidden = true; }
     if (srvFilterBar) srvFilterBar.hidden = true;
@@ -1062,10 +1117,17 @@ function setupTool(section) {
       if (m.size_kb != null) metaParts.push(`${m.size_kb}KB`);
       if (m.format) metaParts.push(m.format);
       if (m.dpi) metaParts.push(`${m.dpi}dpi`);
+      const optBtnHtml = !item.passed
+        ? `<button type="button" class="mini val-row-opt" data-idx="${idx}">🛠️ 자동 보정</button>`
+        : "";
+      const dlBtnHtml = current[idx]
+        ? `<button type="button" class="mini val-row-dl" data-idx="${idx}">⬇️ 다운로드</button>`
+        : "";
       rows.push(
         `<tr class="val-file-row"><td colspan="5">` +
           `${badgeHtml(itemStatus)} ${esc(item.filename || `#${idx + 1}`)}` +
           (metaParts.length ? `<span class="val-file-meta">${esc(metaParts.join(" · "))}</span>` : "") +
+          (optBtnHtml || dlBtnHtml ? `<span class="val-file-actions">${optBtnHtml}${dlBtnHtml}</span>` : "") +
         `</td></tr>`
       );
       checks.forEach((c) => {
@@ -1090,6 +1152,29 @@ function setupTool(section) {
         `</table>`;
     }
     srvTableWrap.hidden = false;
+    qsa(srvTableWrap, ".val-row-opt").forEach((btn) => btn.addEventListener("click", async () => {
+      const idx = Number(btn.dataset.idx);
+      if (!Number.isInteger(idx) || !current[idx]) return;
+      btn.disabled = true;
+      btn.textContent = "보정 중…";
+      setStatus(srvStatus, `🛠️ ${current[idx].name} 규격 자동 보정 중… (POST /api/optimize)`);
+      try {
+        const repItem = lastServerReport && lastServerReport.items ? lastServerReport.items[idx] : null;
+        const { file: fixed, actions, sizeKb } = await optimizeSingleFile(current[idx], repItem);
+        current[idx] = fixed;
+        await run(current);
+        const detail = [sizeKb ? `${sizeKb}KB` : "", actions].filter(Boolean).join(" · ");
+        setStatus(srvStatus, `✅ ${fixed.name} 자동 보정 및 재검수 완료${detail ? ` (${detail})` : ""}`, "ok");
+      } catch (e) {
+        setStatus(srvStatus, "⚠️ 자동 보정 실패: " + e.message, "err");
+        btn.disabled = false;
+        btn.textContent = "🛠️ 자동 보정";
+      }
+    }));
+    qsa(srvTableWrap, ".val-row-dl").forEach((btn) => btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.idx);
+      if (Number.isInteger(idx) && current[idx]) downloadSingleFile(current[idx]);
+    }));
   }
 
   function renderServerReport(data) {
@@ -1116,6 +1201,7 @@ function setupTool(section) {
       else if (overallStatus === "warn") setStatus(srvStatus, `⚠️ 규격 통과(경고 ${warnChecks}건 확인 필요)`);
       else setStatus(srvStatus, `❌ 규격 미달 항목 ${failChecks}건 — 아래 빨간색 항목을 수정하세요`, "err");
     }
+    updateAutoOptimizeBtn(data);
     updateServerZipBtn(data, overallStatus, failChecks);
     if (window.__recordWork) {
       const stLabel = overallStatus === "pass" ? "PASS" : overallStatus === "warn" ? "WARN" : "FAIL";
@@ -1156,11 +1242,43 @@ function setupTool(section) {
       if (srvSummary) srvSummary.hidden = true;
       if (srvFilterBar) srvFilterBar.hidden = true;
       if (srvTableWrap) srvTableWrap.hidden = true;
+      updateAutoOptimizeBtn(null);
       updateServerZipBtn(null, "", 0);
       setStatus(srvStatus, "⚠️ 서버 검수 오류: " + e.message, "err");
     } finally {
       if (srvRevalBtn) srvRevalBtn.disabled = !current.length;
     }
+  }
+
+  if (srvOptBtn) {
+    srvOptBtn.addEventListener("click", async () => {
+      if (!current.length) return;
+      const repItems = (lastServerReport && lastServerReport.items) || [];
+      const failedIndices = repItems
+        .map((it, i) => (!it.passed ? i : -1))
+        .filter((i) => i >= 0 && current[i]);
+      const targets = failedIndices.length ? failedIndices : current.map((_, i) => i);
+      const prevLabel = srvOptBtn.textContent;
+      srvOptBtn.disabled = true;
+      srvOptBtn.textContent = "🛠️ 보정 중…";
+      setStatus(srvStatus, `🛠️ ${targets.length}장 규격 자동 보정 중… (POST /api/optimize)`);
+      try {
+        let lastSizeKb = "";
+        for (const idx of targets) {
+          const { file: fixed, sizeKb } = await optimizeSingleFile(current[idx], repItems[idx] || null);
+          current[idx] = fixed;
+          lastSizeKb = sizeKb;
+        }
+        await run(current);
+        const sizeNote = targets.length === 1 && lastSizeKb ? ` · ${lastSizeKb}KB` : "";
+        setStatus(srvStatus, `✅ ${targets.length}장 규격 자동 보정 및 재검수 완료${sizeNote}`, "ok");
+      } catch (e) {
+        setStatus(srvStatus, "⚠️ 규격 자동 보정 실패: " + e.message, "err");
+      } finally {
+        srvOptBtn.disabled = !current.length;
+        if (!lastServerReport) srvOptBtn.textContent = prevLabel;
+      }
+    });
   }
 
   if (srvZipBtn) {
