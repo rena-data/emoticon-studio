@@ -1086,6 +1086,9 @@
         <p class="mywork-sub">최근 프롬프트·인스타툰·검수 스냅샷이 브라우저에 자동 저장됩니다 (최대 20건).</p>
       </div>
       <div class="mywork-head-actions">
+        <button type="button" class="btn sm" id="myWorkExportBtn" title="내 작업 히스토리를 JSON 파일로 저장">💾 백업 저장(.json)</button>
+        <button type="button" class="btn sm" id="myWorkImportBtn" title="백업 JSON 파일에서 작업 히스토리 불러오기">📂 백업 불러오기</button>
+        <input type="file" id="myWorkImportInput" accept="application/json,.json" hidden />
         <button type="button" class="btn sm ghost" id="myWorkClearBtn">🗑️ 전체 삭제</button>
         <button type="button" class="mywork-close" id="myWorkClose" aria-label="닫기">×</button>
       </div>
@@ -1097,6 +1100,7 @@
       <button type="button" class="mwf" data-mode="artimg">🖼️ 이미지</button>
       <button type="button" class="mwf" data-mode="validate">🔍 검수</button>
     </div>
+    <div class="mywork-toast hidden" id="myWorkToast" role="status" aria-live="polite"></div>
     <div class="mywork-list" id="myWorkList"></div>
   </div>
 </div>
