@@ -175,6 +175,9 @@ def test_frontend_ui_markers_for_grid_motion_and_kakao_theme(client):
     assert 'id="animPlayToggle"' in html
     assert 'id="animRestartBtn"' in html
     assert "animLiveCanvas" in js
+    assert "PINGPONG_SEQ" in js
+    assert "trimTransparentCanvas" in js
+    assert "accum = Math.min(accum + dt, frameMs * 4)" in js
 
     # 2. Sheet cut visual grid overlay
     assert 'id="cutGridOverlayBox"' in html

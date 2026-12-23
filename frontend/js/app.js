@@ -1609,10 +1609,15 @@ function setupTool(section) {
 // 움직이는 변환 — 정적 이미지 → 모션 프리셋 반복 WebP (실시간 캔버스 FPS/루프 미리보기)
 // ============================================================================
 (function setupAnimate() {
-  let file = null, blobUrl = null, srcImg = null, srcUrl = null;
+  let file = null, blobUrl = null, srcImg = null, srcTrimmed = null, srcUrl = null;
   let loopMode = "infinite";  // infinite | once | pingpong
-  let playing = true, frameIdx = 0, dir = 1, rafId = 0, lastTick = 0;
+  let playing = true, frameIdx = 0, rafId = 0, lastTick = 0, accum = 0;
   const TOTAL_FRAMES = 16;
+  const PINGPONG_FORWARD = Math.max(2, Math.min(Math.floor(TOTAL_FRAMES / 2) + 1, 13));  // 9 (0..8)
+  const PINGPONG_SEQ = [
+    ...Array.from({ length: PINGPONG_FORWARD }, (_, i) => i),
+    ...Array.from({ length: Math.max(0, PINGPONG_FORWARD - 2) }, (_, i) => PINGPONG_FORWARD - 2 - i),
+  ];  // 0..8 + 7..1 = 16 frames (emoticon/images.py animate() 와 동일)
 
   const zone = $("animZone"), input = $("animInput"), text = $("animText"), src = $("animSrcPreview");
   const motionSel = $("animMotion"), platSel = $("animPlatform"), fps = $("animFps"), fpsVal = $("animFpsVal");
@@ -1623,6 +1628,35 @@ function setupTool(section) {
   if (!zone) return;
 
   const LOOP_LABELS = { infinite: "무한 반복", once: "1회 재생", pingpong: "왕복 반복" };
+
+  function trimTransparentCanvas(img) {  // prepare(raw_bytes, "off") 의 알파 트림과 동일하게 투명 여백 제거
+    const rw = img.naturalWidth || img.width || 1;
+    const rh = img.naturalHeight || img.height || 1;
+    const s = Math.min(1, 1080 / Math.max(rw, rh));
+    const sw = Math.max(1, Math.round(rw * s)), sh = Math.max(1, Math.round(rh * s));
+    const full = document.createElement("canvas");
+    full.width = sw; full.height = sh;
+    const fctx = full.getContext("2d", { willReadFrequently: true });
+    fctx.drawImage(img, 0, 0, sw, sh);
+    const d = fctx.getImageData(0, 0, sw, sh).data;
+    let x0 = sw, y0 = sh, x1 = -1, y1 = -1;
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        if (d[(y * sw + x) * 4 + 3] > 0) {
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+      }
+    }
+    if (x1 < 0) return full;
+    const tw = x1 - x0 + 1, th = y1 - y0 + 1;
+    const trimmed = document.createElement("canvas");
+    trimmed.width = tw; trimmed.height = th;
+    trimmed.getContext("2d").drawImage(full, x0, y0, tw, th, 0, 0, tw, th);
+    return trimmed;
+  }
 
   function currentFps() {
     return Math.max(4, Math.min(20, parseInt(fps.value, 10) || 12));
@@ -1651,14 +1685,17 @@ function setupTool(section) {
   }
 
   function drawMotionFrame(idx) {
-    if (!srcImg || !liveCanvas || !liveCtx) return;
+    const drawable = srcTrimmed || srcImg;
+    if (!drawable || !liveCanvas || !liveCtx) return;
     const cw = liveCanvas.width, ch = liveCanvas.height;
     liveCtx.clearRect(0, 0, cw, ch);
-    const iw = srcImg.naturalWidth || srcImg.width || 1;
-    const ih = srcImg.naturalHeight || srcImg.height || 1;
+    const iw = drawable.naturalWidth || drawable.width || 1;
+    const ih = drawable.naturalHeight || drawable.height || 1;
     const scale = Math.min((cw * 0.72) / iw, (ch * 0.72) / ih);
     const nw = Math.max(1, iw * scale), nh = Math.max(1, ih * scale);
-    const t = loopMode === "pingpong" ? idx / (TOTAL_FRAMES - 1) : idx / TOTAL_FRAMES;
+    const t = loopMode === "pingpong"
+      ? PINGPONG_SEQ[idx % PINGPONG_SEQ.length] / (PINGPONG_FORWARD - 1)
+      : idx / TOTAL_FRAMES;
     const motion = (motionSel && motionSel.value) || "bounce";
 
     liveCtx.save();
@@ -1677,7 +1714,7 @@ function setupTool(section) {
     } else {
       liveCtx.translate(0, -Math.abs(Math.sin(t * 2 * Math.PI)) * ch * 0.10);
     }
-    liveCtx.drawImage(srcImg, -nw / 2, -nh / 2, nw, nh);
+    liveCtx.drawImage(drawable, -nw / 2, -nh / 2, nw, nh);
     liveCtx.restore();
     if (frameCounter) frameCounter.textContent = `${idx + 1} / ${TOTAL_FRAMES}`;
   }
@@ -1688,27 +1725,36 @@ function setupTool(section) {
   function syncPlayButton() {
     if (playToggle) playToggle.textContent = playing ? "⏸ 일시정지" : "▶ 재생";
   }
+  function advanceFrame() {
+    if (loopMode === "once") {
+      if (frameIdx < TOTAL_FRAMES - 1) {
+        frameIdx += 1;
+      } else {
+        playing = false;
+        accum = 0;
+        syncPlayButton();
+      }
+    } else {
+      frameIdx = (frameIdx + 1) % TOTAL_FRAMES;
+    }
+  }
   function tick(now) {
     if (!srcImg) { stopLiveLoop(); return; }
-    const interval = 1000 / currentFps();
+    const frameMs = 1000 / currentFps();
     if (!lastTick) lastTick = now;
-    if (playing && now - lastTick >= interval) {
-      lastTick = now;
-      if (loopMode === "pingpong") {
-        frameIdx += dir;
-        if (frameIdx >= TOTAL_FRAMES - 1) { frameIdx = TOTAL_FRAMES - 1; dir = -1; }
-        else if (frameIdx <= 0) { frameIdx = 0; dir = 1; }
-      } else if (loopMode === "once") {
-        if (frameIdx < TOTAL_FRAMES - 1) {
-          frameIdx += 1;
-        } else {
-          playing = false;
-          syncPlayButton();
-        }
-      } else {
-        frameIdx = (frameIdx + 1) % TOTAL_FRAMES;
+    const dt = Math.max(0, now - lastTick);
+    lastTick = now;
+    if (playing) {
+      accum = Math.min(accum + dt, frameMs * 4);
+      let advanced = false;
+      while (accum >= frameMs && playing) {
+        accum -= frameMs;
+        advanceFrame();
+        advanced = true;
       }
-      drawMotionFrame(frameIdx);
+      if (advanced) drawMotionFrame(frameIdx);
+    } else {
+      accum = 0;
     }
     rafId = requestAnimationFrame(tick);
   }
@@ -1716,8 +1762,8 @@ function setupTool(section) {
   function startLivePreview({ reset = false } = {}) {
     if (!srcImg) return;
     ensureLiveCanvas();
-    if (reset) { frameIdx = 0; dir = 1; playing = true; syncPlayButton(); }
-    lastTick = 0;
+    if (reset) { frameIdx = 0; playing = true; accum = 0; lastTick = 0; syncPlayButton(); }
+    else { accum = Math.min(accum, 1000 / currentFps()); }
     drawMotionFrame(frameIdx);
     if (!rafId) rafId = requestAnimationFrame(tick);
   }
@@ -1757,6 +1803,7 @@ function setupTool(section) {
       playing = !playing;
       syncPlayButton();
       lastTick = 0;
+      accum = 0;
       if (playing && !rafId) rafId = requestAnimationFrame(tick);
     });
   }
@@ -1786,6 +1833,7 @@ function setupTool(section) {
     dl.hidden = true;
     loadImage(srcUrl).then((img) => {
       srcImg = img;
+      srcTrimmed = trimTransparentCanvas(img);
       startLivePreview({ reset: true });
       setStatus(status, "▶️ 실시간 캔버스 미리보기 재생 중 — FPS·반복 모드를 조절해 보세요.");
     }).catch(() => {});
