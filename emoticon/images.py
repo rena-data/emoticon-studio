@@ -191,12 +191,14 @@ MOTIONS = {
 
 
 def animate(raw_bytes: bytes, motion: str = "bounce", size: tuple[int, int] = (360, 360),
-            frames: int = 16, duration: int = 80, loop: int = 0, remove_bg: str = "off") -> bytes:
+            frames: int = 16, duration: int = 80, loop: int = 0, remove_bg: str = "off",
+            pingpong: bool = False) -> bytes:
     """정적 이미지 → 모션 프리셋을 입힌 반복 애니메이션 WebP bytes.
     카톡 움직이는(360×360·≤24프레임) 등에 맞춰 캔버스·프레임 조절. loop=0 은 무한 반복."""
     img, _ = prepare(raw_bytes, remove_bg)  # 트림된 RGBA
     cw, ch = size
     frames = max(2, min(frames, 24))  # 카톡 상한 24프레임
+    gen_frames = max(2, min(frames // 2 + 1, 13)) if pingpong else frames
     w, h = img.size
     scale = min(cw * 0.72 / w, ch * 0.72 / h)  # 모션 여유 공간 확보
     nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
@@ -204,8 +206,8 @@ def animate(raw_bytes: bytes, motion: str = "bounce", size: tuple[int, int] = (3
     ox, oy = (cw - nw) // 2, (ch - nh) // 2
 
     out = []
-    for k in range(frames):
-        t = k / frames  # 0..1 (sin 으로 매끄러운 반복)
+    for k in range(gen_frames):
+        t = k / (gen_frames - 1) if (pingpong and gen_frames > 1) else k / gen_frames  # 0..1
         f = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
         if motion == "shake":
             f.alpha_composite(base, (ox + round(math.sin(t * 4 * math.pi) * cw * 0.05), oy))
@@ -228,9 +230,12 @@ def animate(raw_bytes: bytes, motion: str = "bounce", size: tuple[int, int] = (3
             f.alpha_composite(base, (ox, oy + round(-abs(math.sin(t * 2 * math.pi)) * ch * 0.10)))
         out.append(f)
 
+    if pingpong and len(out) > 2:
+        out = (out + out[-2:0:-1])[:24]
+
     buf = io.BytesIO()
     out[0].save(buf, format="WEBP", save_all=True, append_images=out[1:],
-                duration=duration, loop=loop, disposal=2, lossless=True)
+                duration=duration, loop=max(0, int(loop)), disposal=2, lossless=True)
     return buf.getvalue()
 
 

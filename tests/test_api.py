@@ -146,6 +146,60 @@ def test_animate_endpoint_valid_and_corrupt(client):
     assert res_corrupt.status_code == 400
 
 
+def test_animate_endpoint_fps_loop_and_pingpong_params(client):
+    png = make_png(size=(200, 200))
+    res = client.post(
+        "/api/animate",
+        data={"motion": "wobble", "platform": "kakao_static", "fps": "18", "loop": "1", "pingpong": "true"},
+        files={"file": ("cat.png", png, "image/png")},
+    )
+    assert res.status_code == 200
+    assert res.headers["content-type"] == "image/webp"
+    anim = Image.open(io.BytesIO(res.content))
+    assert anim.format == "WEBP"
+    assert anim.size == (360, 360)
+    assert anim.info.get("loop") == 1
+
+
+def test_frontend_ui_markers_for_grid_motion_and_kakao_theme(client):
+    html = client.get("/").text
+    js = client.get("/static/js/app.js").text
+    css = client.get("/static/css/style.css").text
+
+    # 1. Animated FPS / loop preview controls
+    assert 'id="animFps" min="4" max="20"' in html
+    assert 'id="animLoopMode"' in html
+    assert 'data-loop-mode="infinite"' in html
+    assert 'data-loop-mode="once"' in html
+    assert 'data-loop-mode="pingpong"' in html
+    assert 'id="animPlayToggle"' in html
+    assert 'id="animRestartBtn"' in html
+    assert "animLiveCanvas" in js
+    assert "PINGPONG_SEQ" in js
+    assert "trimTransparentCanvas" in js
+    assert "accum = Math.min(accum + dt, frameMs * 4)" in js
+
+    # 2. Sheet cut visual grid overlay
+    assert 'id="cutGridOverlayBox"' in html
+    assert 'id="cutGridOverlay"' in html
+    assert 'id="cutGridPresets"' in html
+    assert "renderCutGridOverlay" in js
+    assert "sheet-grid-cell" in js and ".sheet-grid-cell" in css
+    assert "sheet-grid-idx" in js and ".sheet-grid-idx" in css
+
+    # 3. Sticky Kakao light/dark/transparent messenger preview toggle
+    assert "chat-controls-sticky" in html and ".chat-controls-sticky" in css
+    assert "☀️ 라이트 카톡" in html
+    assert "🌙 다크 카톡" in html
+    assert "🏁 투명" in html
+    assert 'data-theme="kakao-light"' in html
+    assert 'data-theme="kakao-dark"' in html
+    assert 'data-theme="transparent"' in html
+    assert 'id="chkHaloHint"' in html
+    assert ".iphone.iphone-kakao-light" in css
+    assert ".iphone.iphone-kakao-dark" in css
+
+
 def test_analyze_sketch_and_prompts_endpoints(client, monkeypatch):
     monkeypatch.setattr("emoticon.generate.analyze_sketch", lambda img: SAMPLE_CHARACTER)
     png = make_png()

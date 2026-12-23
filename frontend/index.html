@@ -312,6 +312,24 @@
         </div></div>
         <div class="step"><span class="step-n">3</span><div class="step-body">
           <h4>미리보기 &amp; 변환</h4>
+          <div class="cut-grid-box hidden" id="cutGridOverlayBox">
+            <div class="cut-grid-head">
+              <span class="cut-grid-title">📐 시트 그리드 경계선 미리보기 <small id="cutGridSummary">자동 감지 모드</small></span>
+              <div class="cut-grid-presets" id="cutGridPresets" role="group" aria-label="그리드 빠른 프리셋">
+                <button type="button" class="mini" data-rows="2" data-cols="2">2×2</button>
+                <button type="button" class="mini" data-rows="3" data-cols="3">3×3</button>
+                <button type="button" class="mini" data-rows="4" data-cols="4">4×4</button>
+                <button type="button" class="mini" data-rows="4" data-cols="6">4×6</button>
+                <button type="button" class="mini" data-rows="0" data-cols="0">자동</button>
+              </div>
+            </div>
+            <div class="sheet-grid-stage" id="cutGridStage">
+              <div class="sheet-grid-frame" id="cutGridFrame">
+                <img id="cutGridImg" alt="업로드된 시트 미리보기" />
+                <div class="sheet-grid-overlay" id="cutGridOverlay" aria-hidden="true"></div>
+              </div>
+            </div>
+          </div>
           <div class="preview-head">분리 미리보기 <span class="bgtoggle live-bg"><button class="chip active" data-bg="checker">체커</button><button class="chip" data-bg="light">라이트</button><button class="chip" data-bg="dark">다크</button></span></div>
           <div class="live tool-live live-checker"><p class="hint">시트를 올리면 분리 결과가 여기에 미리보기로 표시됩니다.</p></div>
           <div class="reorder-box">
@@ -480,11 +498,29 @@
             <label>출력 규격 <select id="animPlatform"><option value="original">원본 정사각</option><option value="kakao_static">카톡 360×360</option><option value="mini_static">미니 180×180</option><option value="telegram">텔레그램 512×512</option></select></label>
             <label>속도 <input type="range" id="animFps" min="4" max="20" value="12" /> <b id="animFpsVal">12</b>fps</label>
           </div>
+          <div class="anim-loop-row">
+            <span class="anim-loop-label">반복 모드</span>
+            <div class="chat-theme-toggle anim-loop-toggle" id="animLoopMode" role="group" aria-label="애니메이션 반복 모드">
+              <button type="button" class="active" data-loop-mode="infinite">🔁 무한 반복</button>
+              <button type="button" data-loop-mode="once">1️⃣ 1회 재생</button>
+              <button type="button" data-loop-mode="pingpong">↔️ 왕복</button>
+            </div>
+            <span class="anim-timing-badge" id="animTimingInfo">12 fps · 83ms/프레임 · 무한 반복</span>
+          </div>
         </div></div>
         <div class="step"><span class="step-n">3</span><div class="step-body">
           <h4>미리보기 &amp; 다운로드</h4>
-          <div class="live live-checker" id="animPreview"><p class="hint">이미지를 올리고 "움직이게 만들기"를 누르면 여기에서 움직입니다.</p></div>
-          <button class="btn primary" id="animRun" disabled>움직이게 만들기</button>
+          <div class="preview-head">
+            <span>실시간 모션 미리보기</span>
+            <span class="bgtoggle anim-live-bg" id="animLiveBg"><button type="button" class="chip active" data-bg="checker">체커</button><button type="button" class="chip" data-bg="light">라이트</button><button type="button" class="chip" data-bg="dark">다크</button></span>
+          </div>
+          <div class="anim-preview-controls hidden" id="animPreviewControls">
+            <button type="button" class="btn sm" id="animPlayToggle">⏸ 일시정지</button>
+            <button type="button" class="btn sm" id="animRestartBtn">↺ 처음부터</button>
+            <span class="anim-frame-counter" id="animFrameCounter">1 / 16</span>
+          </div>
+          <div class="live live-checker" id="animPreview"><p class="hint">이미지를 올리면 실시간 캔버스 미리보기가 재생됩니다. FPS·반복 모드를 조절한 뒤 WebP로 저장하세요.</p></div>
+          <button class="btn primary" id="animRun" disabled>움직이게 만들기 (WebP 생성)</button>
           <a class="btn" id="animDownload" hidden download="animated.webp">⬇️ WebP 다운로드</a>
           <p class="status" id="animStatus"></p>
         </div></div>
@@ -633,20 +669,22 @@
         </div>
 
         <div id="chkPreview" class="phone-preview">
-          <p class="preview-caption">📱 메신저 미리보기 <small>실제 표시 크기 · 라이트/다크 말풍선 및 배경색 전환으로 가독성 확인</small></p>
-          <div class="chat-controls-bar">
-            <div class="chat-theme-toggle" id="chkThemeToggle" role="group" aria-label="메신저 라이트/다크 토글">
-              <button type="button" class="active" data-theme="light">☀️ 라이트</button>
-              <button type="button" data-theme="dark">🌙 다크</button>
+          <p class="preview-caption">📱 메신저 미리보기 <small>실제 표시 크기 · 라이트/다크 카톡 말풍선 및 투명 배경 전환으로 흰 테두리 잔상(White Halo) 확인</small></p>
+          <div class="chat-controls-bar chat-controls-sticky" id="chkControlsBar">
+            <div class="chat-theme-toggle" id="chkThemeToggle" role="group" aria-label="메신저 테마 토글">
+              <button type="button" data-theme="kakao-light">☀️ 라이트 카톡</button>
+              <button type="button" data-theme="kakao-dark">🌙 다크 카톡</button>
+              <button type="button" class="active" data-theme="transparent">🏁 투명</button>
             </div>
             <div class="chat-bg-picker" id="chatBgPicker">
               <button class="cbp checker active" data-bg="checker" title="체커(투명 확인)"></button>
               <button class="cbp" data-bg="#ffffff" style="background:#ffffff" title="흰색"></button>
-              <button class="cbp" data-bg="#000000" style="background:#000000" title="검정"></button>
+              <button class="cbp" data-bg="#191919" style="background:#191919" title="다크 카톡"></button>
               <button class="cbp" data-bg="#b2c7d9" style="background:#b2c7d9" title="카카오톡 하늘색"></button>
               <button class="cbp" data-bg="#f7d6e0" style="background:#f7d6e0" title="연분홍"></button>
             </div>
           </div>
+          <p class="chk-halo-hint hidden" id="chkHaloHint">💡 다크 카톡 모드: 캐릭터 외곽에 하얀 잔상(White Halo)이나 덜 지워진 배경이 보이는지 확인하세요.</p>
           <div class="iphone">
             <div class="dyn-island"></div>
             <div class="i-screen">

@@ -374,8 +374,15 @@ async def optimize_ep(
 
 
 @app.post("/api/animate")
-async def animate_ep(request: Request, file: UploadFile = File(...), motion: str = Form("bounce"),
-                     platform: str = Form(""), fps: int = Form(12)):
+async def animate_ep(
+    request: Request,
+    file: UploadFile = File(...),
+    motion: str = Form("bounce"),
+    platform: str = Form(""),
+    fps: int = Form(12),
+    loop: int = Form(0),
+    pingpong: bool = Form(False),
+):
     """정적 이미지 → 모션 프리셋 반복 애니메이션 WebP(무료·자동). 미리보기/다운로드용."""
     _rate_limit(request, "animate", max_requests=20)
     raw = await _read_image(file)
@@ -386,8 +393,19 @@ async def animate_ep(request: Request, file: UploadFile = File(...), motion: str
             img = await asyncio.to_thread(open_image, raw)
             s = min(max(img.size), 1080)
             size = (s, s)  # 원본 정사각(최대 1080)
-        duration = round(1000 / max(4, min(fps, 20)))
-        webp = await asyncio.to_thread(animate, raw, motion, size=size, frames=16, duration=duration, loop=0)
+        clamped_fps = max(4, min(fps, 20))
+        clamped_loop = max(0, min(loop, 10))
+        duration = round(1000 / clamped_fps)
+        webp = await asyncio.to_thread(
+            animate,
+            raw,
+            motion,
+            size=size,
+            frames=16,
+            duration=duration,
+            loop=clamped_loop,
+            pingpong=pingpong,
+        )
     except HTTPException:
         raise
     except InvalidImageError as e:

@@ -115,6 +115,23 @@ def test_animate_all_motions(motion):
     assert 2 <= getattr(anim, "n_frames", 1) <= 8
 
 
+def test_animate_loop_and_pingpong_options():
+    im = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([40, 40, 160, 160], fill=(230, 120, 90, 255))
+    d.rectangle([110, 60, 145, 95], fill=(30, 30, 30, 255))
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+
+    wb = animate(buf.getvalue(), motion="bounce", size=(180, 180), frames=16, duration=62, loop=1, pingpong=True)
+    anim = Image.open(io.BytesIO(wb))
+    assert anim.format == "WEBP"
+    assert anim.size == (180, 180)
+    assert getattr(anim, "is_animated", False) is True
+    assert 2 <= getattr(anim, "n_frames", 1) <= 24
+    assert anim.info.get("loop") == 1
+
+
 def test_split_sheet_auto_and_grid():
     sheet = Image.new("RGBA", (620, 420), (0, 0, 0, 0))
     d = ImageDraw.Draw(sheet)
