@@ -599,6 +599,151 @@ function setupTool(section) {
     }));
   }
 
+  // 시트 컷 분리 — 시각적 그리드 오버레이 (행×열 점선 + 셀 번호)
+  const cutGridBox = section.id === "view-cut" ? $("cutGridOverlayBox") : null;
+  const cutGridImg = section.id === "view-cut" ? $("cutGridImg") : null;
+  const cutGridOverlay = section.id === "view-cut" ? $("cutGridOverlay") : null;
+  const cutGridSummary = section.id === "view-cut" ? $("cutGridSummary") : null;
+  const cutGridPresets = section.id === "view-cut" ? $("cutGridPresets") : null;
+  let cutGridUrl = null;
+  let cutGridImgFile = null;
+
+  function detectAutoSheetBoxes(img) {
+    const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    if (!w || !h) return { hasAlpha: false, boxes: [] };
+    const s = Math.min(1, 240 / Math.max(w, h));
+    const sw = Math.max(1, Math.round(w * s)), sh = Math.max(1, Math.round(h * s));
+    const cv = document.createElement("canvas"); cv.width = sw; cv.height = sh;
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, sw, sh);
+    const d = ctx.getImageData(0, 0, sw, sh).data;
+    let hasTransparent = false;
+    for (let i = 3; i < d.length; i += 4) { if (d[i] < 250) { hasTransparent = true; break; } }
+    if (!hasTransparent) return { hasAlpha: false, boxes: [] };
+    const bands = (arr) => {
+      const out = []; let st0 = -1;
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i] && st0 < 0) st0 = i;
+        else if (!arr[i] && st0 >= 0) { out.push([st0, i]); st0 = -1; }
+      }
+      if (st0 >= 0) out.push([st0, arr.length]);
+      return out;
+    };
+    const rowMask = new Array(sh).fill(false);
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        if (d[(y * sw + x) * 4 + 3] > 8) { rowMask[y] = true; break; }
+      }
+    }
+    const boxes = [];
+    for (const [y0, y1] of bands(rowMask)) {
+      const colMask = new Array(sw).fill(false);
+      for (let x = 0; x < sw; x++) {
+        for (let y = y0; y < y1; y++) {
+          if (d[(y * sw + x) * 4 + 3] > 8) { colMask[x] = true; break; }
+        }
+      }
+      for (const [x0, x1] of bands(colMask)) {
+        if ((x1 - x0) / s >= 24 && (y1 - y0) / s >= 24) {
+          boxes.push({ x: (x0 / sw) * 100, y: (y0 / sh) * 100, w: ((x1 - x0) / sw) * 100, h: ((y1 - y0) / sh) * 100 });
+        }
+      }
+    }
+    return { hasAlpha: true, boxes };
+  }
+
+  function renderCutGridOverlay() {
+    if (!cutGridBox || !cutGridOverlay || !cutGridImg) return;
+    const f = st.files.length ? selectedFile() : null;
+    if (!f) {
+      cutGridBox.classList.add("hidden");
+      cutGridOverlay.innerHTML = "";
+      if (cutGridUrl) { URL.revokeObjectURL(cutGridUrl); cutGridUrl = null; cutGridImgFile = null; }
+      return;
+    }
+    cutGridBox.classList.remove("hidden");
+    const rEl = el(".opt-rows"), cEl = el(".opt-cols");
+    const rows = Math.max(0, Math.min(20, parseInt(rEl && rEl.value, 10) || 0));
+    const cols = Math.max(0, Math.min(20, parseInt(cEl && cEl.value, 10) || 0));
+    if (cutGridPresets) {
+      qsa(cutGridPresets, "button").forEach((b) => {
+        const br = parseInt(b.dataset.rows, 10) || 0;
+        const bc = parseInt(b.dataset.cols, 10) || 0;
+        b.classList.toggle("active", br === rows && bc === cols);
+      });
+    }
+    const drawOverlay = () => {
+      cutGridOverlay.innerHTML = "";
+      if (rows > 0 && cols > 0) {
+        const frag = document.createDocumentFragment();
+        let idx = 1;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const cell = document.createElement("div");
+            cell.className = "sheet-grid-cell";
+            cell.style.left = `${(c / cols) * 100}%`;
+            cell.style.top = `${(r / rows) * 100}%`;
+            cell.style.width = `${100 / cols}%`;
+            cell.style.height = `${100 / rows}%`;
+            const badge = document.createElement("span");
+            badge.className = "sheet-grid-idx";
+            badge.textContent = String(idx++);
+            cell.appendChild(badge);
+            frag.appendChild(cell);
+          }
+        }
+        cutGridOverlay.appendChild(frag);
+        if (cutGridSummary) cutGridSummary.textContent = `${rows} × ${cols} (${rows * cols}컷 균등 분할)`;
+        return;
+      }
+      // 자동 감지 모드 (rows 또는 cols 미지정)
+      const { hasAlpha: alphaOk, boxes } = detectAutoSheetBoxes(cutGridImg);
+      if (alphaOk && boxes.length) {
+        const frag = document.createDocumentFragment();
+        boxes.forEach((b, i) => {
+          const cell = document.createElement("div");
+          cell.className = "sheet-grid-cell";
+          cell.style.left = `${b.x}%`;
+          cell.style.top = `${b.y}%`;
+          cell.style.width = `${b.w}%`;
+          cell.style.height = `${b.h}%`;
+          const badge = document.createElement("span");
+          badge.className = "sheet-grid-idx";
+          badge.textContent = String(i + 1);
+          cell.appendChild(badge);
+          frag.appendChild(cell);
+        });
+        cutGridOverlay.appendChild(frag);
+        if (cutGridSummary) cutGridSummary.textContent = `자동 감지 · ${boxes.length}컷 영역 (행/열 입력으로 균등 분할 가능)`;
+      } else if (cutGridSummary) {
+        cutGridSummary.textContent = alphaOk
+          ? "자동 감지 영역 없음 — 행×열을 직접 입력하세요"
+          : "불투명 배경 — 행×열을 입력하면 분할 경계선이 표시됩니다";
+      }
+    };
+    if (cutGridImgFile !== f) {
+      if (cutGridUrl) URL.revokeObjectURL(cutGridUrl);
+      cutGridUrl = URL.createObjectURL(f);
+      cutGridImgFile = f;
+      cutGridImg.onload = drawOverlay;
+      cutGridImg.src = cutGridUrl;
+    } else if (cutGridImg.complete && cutGridImg.naturalWidth) {
+      drawOverlay();
+    }
+  }
+
+  if (cutGridPresets) {
+    qsa(cutGridPresets, "button").forEach((btn) => btn.addEventListener("click", () => {
+      const rEl = el(".opt-rows"), cEl = el(".opt-cols");
+      const br = parseInt(btn.dataset.rows, 10) || 0;
+      const bc = parseInt(btn.dataset.cols, 10) || 0;
+      if (rEl) rEl.value = br > 0 ? String(br) : "";
+      if (cEl) cEl.value = bc > 0 ? String(bc) : "";
+      renderCutGridOverlay();
+      updatePreview();
+    }));
+  }
+
   const selectedFile = () => st.files[Math.min(st.live, st.files.length - 1)];
 
   function renderBeforeAfterSlider(beforeUrl, afterUrl) {
@@ -651,6 +796,7 @@ function setupTool(section) {
   }
 
   async function updatePreview() {
+    if (cutGridBox) renderCutGridOverlay();
     if (!livePane) return;
     if (!st.files.length) {
       livePane.innerHTML = previewType === "bg"
@@ -759,6 +905,10 @@ function setupTool(section) {
 
   if (outline && outlineVal) outline.addEventListener("input", () => { outlineVal.textContent = outline.value; updatePreview(); });
   [el(".opt-platform"), el(".opt-removebg"), el(".opt-rows"), el(".opt-cols")].forEach((c) => c && c.addEventListener("change", updatePreview));
+  [el(".opt-rows"), el(".opt-cols")].forEach((c) => c && c.addEventListener("input", () => {
+    renderCutGridOverlay();
+    updatePreview();
+  }));
   wireDropzone(drop, input, (files) => setFiles([...files]));
 
   runBtn.addEventListener("click", async () => {
@@ -816,21 +966,27 @@ function setupTool(section) {
   const grid = $("chkGrid"), box = $("chkBox"), preview = $("chkPreview"), platSel = $("chkPlatform"), chkList = $("chkList");
   const srvStatus = $("chkServerStatus"), srvSummary = $("chkServerSummary"), srvFilterBar = $("chkServerFilter");
   const srvTableWrap = $("chkServerTableWrap"), srvRevalBtn = $("chkServerRevalidate"), srvOptBtn = $("chkAutoOptimizeBtn"), srvZipBtn = $("chkServerZipBtn");
-  const iphoneEl = qs(preview, ".iphone"), themeToggle = $("chkThemeToggle");
+  const iphoneEl = qs(preview, ".iphone"), themeToggle = $("chkThemeToggle"), haloHint = $("chkHaloHint");
 
-  function syncThemeToggle(isDark) {
-    if (iphoneEl) iphoneEl.classList.toggle("iphone-dark", isDark);
-    if (themeToggle) {
-      qsa(themeToggle, "button").forEach((b) => b.classList.toggle("active", (b.dataset.theme === "dark") === isDark));
+  function applyMessengerTheme(theme) {
+    if (iphoneEl) {
+      iphoneEl.classList.remove("iphone-dark", "iphone-kakao-light", "iphone-kakao-dark");
+      if (theme === "kakao-dark") iphoneEl.classList.add("iphone-dark", "iphone-kakao-dark");
+      else if (theme === "kakao-light") iphoneEl.classList.add("iphone-kakao-light");
     }
+    if (themeToggle) {
+      qsa(themeToggle, "button").forEach((b) => b.classList.toggle("active", b.dataset.theme === theme));
+    }
+    if (haloHint) haloHint.classList.toggle("hidden", theme !== "kakao-dark");
   }
-  function applyChatBg(val) {  // 폰 채팅 배경 (checker | hex 색)
+  function applyChatBg(val, forcedTheme = null) {  // 폰 채팅 배경 (checker | hex 색)
     const c = qs(preview, ".i-chat"); if (!c) return;
     c.classList.remove("chat-checker", "chat-dark"); c.style.background = "";
+    const theme = forcedTheme || (val === "checker" ? "transparent" : (val === "#191919" || val === "#000000" ? "kakao-dark" : "kakao-light"));
+    applyMessengerTheme(theme);
     if (val === "checker") c.classList.add("chat-checker");
-    else if (val === "#000000") c.classList.add("chat-dark");
+    else if (val === "#191919" || val === "#000000") c.classList.add("chat-dark");
     else c.style.background = val;
-    syncThemeToggle(val === "#000000");
   }
   function applyCellBg(cell, val) {
     cell.classList.remove("checker", "light", "dark");
@@ -838,7 +994,11 @@ function setupTool(section) {
     if (val === "checker") cell.classList.add("checker");
     else if (th) th.style.background = val;
   }
-  const setBg = (val) => { bg = val; applyChatBg(val); qsa(grid, ".cell").forEach((c) => applyCellBg(c, val)); };
+  const setBg = (val, forcedTheme = null) => {
+    bg = val;
+    applyChatBg(val, forcedTheme);
+    qsa(grid, ".cell").forEach((c) => applyCellBg(c, val));
+  };
   const aHash = (img) => {  // 평균 해시(8×8) — 중복 컷 비교용
     const s = 8, cv = document.createElement("canvas"); cv.width = s; cv.height = s;
     const ctx = cv.getContext("2d", { willReadFrequently: true });
@@ -1414,11 +1574,16 @@ function setupTool(section) {
     setBg(chip.dataset.bg);
   }));
   if (themeToggle) {
+    const THEME_BG_MAP = {
+      "kakao-light": "#b2c7d9",
+      "kakao-dark": "#191919",
+      transparent: "checker",
+    };
     qsa(themeToggle, "button").forEach((btn) => btn.addEventListener("click", () => {
-      const dark = btn.dataset.theme === "dark";
-      const targetBg = dark ? "#000000" : "#ffffff";
+      const theme = btn.dataset.theme || "transparent";
+      const targetBg = THEME_BG_MAP[theme] || "checker";
       qsa($("chatBgPicker"), ".cbp").forEach((c) => c.classList.toggle("active", c.dataset.bg === targetBg));
-      setBg(targetBg);
+      setBg(targetBg, theme);
     }));
   }
 
@@ -1441,24 +1606,189 @@ function setupTool(section) {
 })();
 
 // ============================================================================
-// 움직이는 변환 — 정적 이미지 → 모션 프리셋 반복 WebP (무료·자동)
+// 움직이는 변환 — 정적 이미지 → 모션 프리셋 반복 WebP (실시간 캔버스 FPS/루프 미리보기)
 // ============================================================================
 (function setupAnimate() {
-  let file = null, blobUrl = null;
+  let file = null, blobUrl = null, srcImg = null, srcUrl = null;
+  let loopMode = "infinite";  // infinite | once | pingpong
+  let playing = true, frameIdx = 0, dir = 1, rafId = 0, lastTick = 0;
+  const TOTAL_FRAMES = 16;
+
   const zone = $("animZone"), input = $("animInput"), text = $("animText"), src = $("animSrcPreview");
   const motionSel = $("animMotion"), platSel = $("animPlatform"), fps = $("animFps"), fpsVal = $("animFpsVal");
+  const loopToggle = $("animLoopMode"), timingInfo = $("animTimingInfo");
+  const previewControls = $("animPreviewControls"), playToggle = $("animPlayToggle");
+  const restartBtn = $("animRestartBtn"), frameCounter = $("animFrameCounter"), liveBg = $("animLiveBg");
   const runBtn = $("animRun"), dl = $("animDownload"), status = $("animStatus"), preview = $("animPreview");
   if (!zone) return;
+
+  const LOOP_LABELS = { infinite: "무한 반복", once: "1회 재생", pingpong: "왕복 반복" };
+
+  function currentFps() {
+    return Math.max(4, Math.min(20, parseInt(fps.value, 10) || 12));
+  }
+  function updateTimingBadge() {
+    const f = currentFps();
+    const ms = Math.round(1000 / f);
+    if (fpsVal) fpsVal.textContent = String(f);
+    if (timingInfo) timingInfo.textContent = `${f} fps · ${ms}ms/프레임 · ${LOOP_LABELS[loopMode] || "무한 반복"}`;
+  }
+
+  let liveCanvas = null, liveCtx = null;
+  function ensureLiveCanvas() {
+    if (!liveCanvas) {
+      liveCanvas = document.createElement("canvas");
+      liveCanvas.id = "animLiveCanvas";
+      liveCanvas.width = 260;
+      liveCanvas.height = 260;
+      liveCtx = liveCanvas.getContext("2d");
+    }
+    if (!preview.contains(liveCanvas)) {
+      preview.innerHTML = "";
+      preview.appendChild(liveCanvas);
+    }
+    if (previewControls) previewControls.classList.remove("hidden");
+  }
+
+  function drawMotionFrame(idx) {
+    if (!srcImg || !liveCanvas || !liveCtx) return;
+    const cw = liveCanvas.width, ch = liveCanvas.height;
+    liveCtx.clearRect(0, 0, cw, ch);
+    const iw = srcImg.naturalWidth || srcImg.width || 1;
+    const ih = srcImg.naturalHeight || srcImg.height || 1;
+    const scale = Math.min((cw * 0.72) / iw, (ch * 0.72) / ih);
+    const nw = Math.max(1, iw * scale), nh = Math.max(1, ih * scale);
+    const t = loopMode === "pingpong" ? idx / (TOTAL_FRAMES - 1) : idx / TOTAL_FRAMES;
+    const motion = (motionSel && motionSel.value) || "bounce";
+
+    liveCtx.save();
+    liveCtx.translate(cw / 2, ch / 2);
+    if (motion === "shake") {
+      liveCtx.translate(Math.sin(t * 4 * Math.PI) * cw * 0.05, 0);
+    } else if (motion === "pulse") {
+      const s = 1 + Math.sin(t * 2 * Math.PI) * 0.08;
+      liveCtx.scale(s, s);
+    } else if (motion === "spin") {
+      liveCtx.rotate(-t * 2 * Math.PI);
+    } else if (motion === "wobble") {
+      liveCtx.rotate((-Math.sin(t * 2 * Math.PI) * 9 * Math.PI) / 180);
+    } else if (motion === "fade") {
+      liveCtx.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(t * Math.PI));
+    } else {
+      liveCtx.translate(0, -Math.abs(Math.sin(t * 2 * Math.PI)) * ch * 0.10);
+    }
+    liveCtx.drawImage(srcImg, -nw / 2, -nh / 2, nw, nh);
+    liveCtx.restore();
+    if (frameCounter) frameCounter.textContent = `${idx + 1} / ${TOTAL_FRAMES}`;
+  }
+
+  function stopLiveLoop() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+  }
+  function syncPlayButton() {
+    if (playToggle) playToggle.textContent = playing ? "⏸ 일시정지" : "▶ 재생";
+  }
+  function tick(now) {
+    if (!srcImg) { stopLiveLoop(); return; }
+    const interval = 1000 / currentFps();
+    if (!lastTick) lastTick = now;
+    if (playing && now - lastTick >= interval) {
+      lastTick = now;
+      if (loopMode === "pingpong") {
+        frameIdx += dir;
+        if (frameIdx >= TOTAL_FRAMES - 1) { frameIdx = TOTAL_FRAMES - 1; dir = -1; }
+        else if (frameIdx <= 0) { frameIdx = 0; dir = 1; }
+      } else if (loopMode === "once") {
+        if (frameIdx < TOTAL_FRAMES - 1) {
+          frameIdx += 1;
+        } else {
+          playing = false;
+          syncPlayButton();
+        }
+      } else {
+        frameIdx = (frameIdx + 1) % TOTAL_FRAMES;
+      }
+      drawMotionFrame(frameIdx);
+    }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function startLivePreview({ reset = false } = {}) {
+    if (!srcImg) return;
+    ensureLiveCanvas();
+    if (reset) { frameIdx = 0; dir = 1; playing = true; syncPlayButton(); }
+    lastTick = 0;
+    drawMotionFrame(frameIdx);
+    if (!rafId) rafId = requestAnimationFrame(tick);
+  }
+
   (async () => {
     try {
       const m = await (await fetch("/api/motions")).json();
       Object.entries(m).forEach(([k, v]) => { const o = document.createElement("option"); o.value = k; o.textContent = v; motionSel.appendChild(o); });
     } catch { /* 모션 로드 실패해도 기본 bounce */ }
   })();
-  fps.addEventListener("input", () => (fpsVal.textContent = fps.value));
+
+  updateTimingBadge();
+  fps.addEventListener("input", () => {
+    updateTimingBadge();
+    if (srcImg) startLivePreview({ reset: false });
+  });
+  if (motionSel) {
+    motionSel.addEventListener("change", () => {
+      if (srcImg) startLivePreview({ reset: true });
+    });
+  }
+  if (loopToggle) {
+    qsa(loopToggle, "button").forEach((btn) => btn.addEventListener("click", () => {
+      qsa(loopToggle, "button").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      loopMode = btn.dataset.loopMode || "infinite";
+      updateTimingBadge();
+      if (srcImg) startLivePreview({ reset: true });
+    }));
+  }
+  if (playToggle) {
+    playToggle.addEventListener("click", () => {
+      if (!srcImg) return;
+      if (!playing && loopMode === "once" && frameIdx >= TOTAL_FRAMES - 1) {
+        frameIdx = 0;
+      }
+      playing = !playing;
+      syncPlayButton();
+      lastTick = 0;
+      if (playing && !rafId) rafId = requestAnimationFrame(tick);
+    });
+  }
+  if (restartBtn) {
+    restartBtn.addEventListener("click", () => {
+      if (!srcImg) return;
+      startLivePreview({ reset: true });
+    });
+  }
+  if (liveBg) {
+    qsa(liveBg, ".chip").forEach((chip) => chip.addEventListener("click", () => {
+      qsa(liveBg, ".chip").forEach((c) => c.classList.remove("active"));
+      chip.classList.add("active");
+      preview.classList.remove("live-checker", "live-light", "live-dark");
+      preview.classList.add("live-" + chip.dataset.bg);
+    }));
+  }
+
   const setAnimFile = (f) => {
-    file = f; src.src = URL.createObjectURL(file); src.hidden = false;
-    text.textContent = file.name; runBtn.disabled = false;
+    file = f;
+    if (srcUrl) URL.revokeObjectURL(srcUrl);
+    srcUrl = URL.createObjectURL(file);
+    src.src = srcUrl;
+    src.hidden = false;
+    text.textContent = file.name;
+    runBtn.disabled = false;
+    dl.hidden = true;
+    loadImage(srcUrl).then((img) => {
+      srcImg = img;
+      startLivePreview({ reset: true });
+      setStatus(status, "▶️ 실시간 캔버스 미리보기 재생 중 — FPS·반복 모드를 조절해 보세요.");
+    }).catch(() => {});
   };
   wireDropzone(zone, input, (files) => setAnimFile(files[0]));
   window.__animPaste = (files) => {
@@ -1467,18 +1797,25 @@ function setupTool(section) {
   };
   runBtn.addEventListener("click", async () => {
     if (!file) return;
-    runBtn.disabled = true; setStatus(status, "움직이는 중…");
+    runBtn.disabled = true; setStatus(status, "WebP 생성 중…");
     const fd = new FormData();
-    fd.append("file", file); fd.append("motion", motionSel.value); fd.append("platform", platSel.value); fd.append("fps", fps.value);
+    fd.append("file", file);
+    fd.append("motion", motionSel.value || "bounce");
+    fd.append("platform", platSel.value);
+    fd.append("fps", String(currentFps()));
+    fd.append("loop", loopMode === "once" ? "1" : "0");
+    fd.append("pingpong", loopMode === "pingpong" ? "true" : "false");
     try {
       const res = await fetch("/api/animate", { method: "POST", body: fd });
       if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.detail || "생성 실패"); }
       const blob = await res.blob();
       if (blobUrl) URL.revokeObjectURL(blobUrl);
       blobUrl = URL.createObjectURL(blob);
+      stopLiveLoop();
+      if (previewControls) previewControls.classList.add("hidden");
       preview.innerHTML = `<img src="${blobUrl}" alt="animated" style="max-height:260px" />`;
       dl.href = blobUrl; dl.hidden = false;
-      setStatus(status, "✅ 완료 — 아래에서 반복 재생됩니다", "ok");
+      setStatus(status, `✅ WebP 생성 완료 (${currentFps()}fps · ${LOOP_LABELS[loopMode]}) — 다운로드하거나 설정을 바꿔 다시 미리보세요`, "ok");
     } catch (e) { setStatus(status, "⚠️ " + e.message, "err"); }
     finally { runBtn.disabled = false; }
   });

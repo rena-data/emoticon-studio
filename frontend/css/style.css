@@ -252,17 +252,93 @@ body {
 .cell .out-mark { position: absolute; top: 5px; right: 5px; background: var(--warn); color: #fff; font-size: .62rem; font-weight: 700; padding: 1px 6px; border-radius: 8px; }
 .cell .dup-mark { position: absolute; top: 26px; right: 5px; background: #7048e8; color: #fff; font-size: .62rem; font-weight: 700; padding: 1px 6px; border-radius: 8px; }
 .cell .hole-mark { position: absolute; top: 47px; right: 5px; background: #e8590c; color: #fff; font-size: .6rem; font-weight: 700; padding: 1px 6px; border-radius: 8px; }
-/* 메신저 미리보기 배경 색상칩 + 라이트/다크 토글 */
+/* 메신저 미리보기 배경 색상칩 + 라이트/다크 카톡 스티키 토글 */
 .chat-controls-bar { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.chat-controls-sticky {
+  position: sticky; top: 10px; z-index: 20;
+  padding: 8px 14px; border-radius: 14px;
+  background: rgba(255, 255, 255, .92); backdrop-filter: blur(8px);
+  border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(15, 18, 28, .08);
+}
+:root[data-theme="dark"] .chat-controls-sticky {
+  background: rgba(28, 31, 39, .92); box-shadow: 0 4px 18px rgba(0, 0, 0, .35);
+}
+.chk-halo-hint {
+  text-align: center; font-size: .8rem; color: var(--accent-ink);
+  background: var(--accent-weak); border: 1px solid var(--line);
+  border-radius: 9px; padding: 6px 12px; margin: 0 auto 12px; max-width: 420px;
+}
 .chat-bg-picker { display: flex; align-items: center; gap: 9px; justify-content: center; margin-bottom: 0; }
 .chat-theme-toggle { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 20px; background: var(--bg); }
-.chat-theme-toggle button { border: 0; background: transparent; color: var(--muted); padding: 4px 11px; border-radius: 16px; font-size: .78rem; font-weight: 600; cursor: pointer; transition: .12s; }
+.chat-theme-toggle button { border: 0; background: transparent; color: var(--muted); padding: 4px 11px; border-radius: 16px; font-size: .78rem; font-weight: 600; cursor: pointer; transition: .12s; white-space: nowrap; }
 .chat-theme-toggle button:hover { color: var(--ink); }
 .chat-theme-toggle button.active { background: var(--accent); color: #fff; }
 .cbp { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; transition: .12s; }
 .cbp:hover { transform: scale(1.08); }
 .cbp.active { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak); }
 .cbp.checker { background: conic-gradient(#dfe2ea 25%, #fff 0 50%, #dfe2ea 0 75%, #fff 0) 0 0 / 10px 10px; }
+
+/* 시트 컷 분리 — 시각적 그리드 오버레이 */
+.cut-grid-box { border: 1px solid var(--line); border-radius: 11px; padding: 12px 14px; margin-bottom: 14px; background: var(--card); }
+.cut-grid-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.cut-grid-title { font-size: .86rem; font-weight: 600; color: var(--ink); }
+.cut-grid-title small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+.cut-grid-presets { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.cut-grid-presets .mini.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.sheet-grid-stage {
+  display: flex; align-items: center; justify-content: center;
+  padding: 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: conic-gradient(#eceef3 25%, #fff 0 50%, #eceef3 0 75%, #fff 0) 0 0 / 16px 16px;
+  overflow: hidden;
+}
+:root[data-theme="dark"] .sheet-grid-stage {
+  background: conic-gradient(#262a36 25%, #1c1f27 0 50%, #262a36 0 75%, #1c1f27 0) 0 0 / 16px 16px;
+}
+.sheet-grid-frame { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
+.sheet-grid-frame img { display: block; max-width: 100%; max-height: 360px; width: auto; height: auto; border-radius: 4px; }
+.sheet-grid-overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.sheet-grid-line-v {
+  position: absolute; top: 0; bottom: 0; width: 0;
+  border-left: 1.5px dashed rgba(79, 70, 229, .9);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .55);
+}
+.sheet-grid-line-h {
+  position: absolute; left: 0; right: 0; height: 0;
+  border-top: 1.5px dashed rgba(79, 70, 229, .9);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .55);
+}
+.sheet-grid-cell {
+  position: absolute;
+  border: 1.5px dashed rgba(79, 70, 229, .85);
+  box-sizing: border-box;
+  background: rgba(79, 70, 229, .04);
+}
+.sheet-grid-idx {
+  position: absolute; top: 3px; left: 3px;
+  background: rgba(79, 70, 229, .88); color: #fff;
+  font-size: .64rem; font-weight: 700; line-height: 1;
+  padding: 2px 5px; border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+}
+
+/* 움직이는 변환 — FPS / 반복 모드 실시간 캔버스 컨트롤 */
+.anim-loop-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+.anim-loop-label { font-size: .86rem; font-weight: 600; color: var(--muted); }
+.anim-timing-badge {
+  font-size: .78rem; color: var(--accent-ink); background: var(--accent-weak);
+  border: 1px solid var(--line); border-radius: 14px; padding: 3px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.anim-preview-controls {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.anim-frame-counter {
+  margin-left: auto; font-size: .78rem; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#animLiveCanvas { display: block; max-width: 260px; max-height: 260px; border-radius: 8px; }
 
 /* iPhone-style messenger preview (검수) — 자체 디자인 */
 .phone-preview { margin-top: 20px; }
@@ -323,6 +399,14 @@ body {
 .iphone.iphone-dark .i-bubble.me { background: #4f46e5; color: #fff; }
 .iphone.iphone-dark .i-inputbar { background: #1c1e26; border-top-color: #2b2f3a; }
 .iphone.iphone-dark .i-field { background: #111216; border-color: #2f3441; color: #8c93a3; }
+/* 카카오 라이트/다크 말풍선 테마 */
+.iphone.iphone-kakao-light .i-navbar { background: #a9bdd1; border-bottom-color: rgba(0,0,0,.08); }
+.iphone.iphone-kakao-light .i-chat { background: #b2c7d9; }
+.iphone.iphone-kakao-light .i-bubble.them { background: #ffffff; color: #191919; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.iphone.iphone-kakao-light .i-bubble.me { background: #fee500; color: #191919; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.iphone.iphone-kakao-dark .i-chat { background: #191919; }
+.iphone.iphone-kakao-dark .i-bubble.them { background: #2c2e33; color: #f2f2f2; }
+.iphone.iphone-kakao-dark .i-bubble.me { background: #fae100; color: #191919; }
 .phone-preview .hint { text-align: center; margin: 12px 0 0; }
 
 /* Before/After 비교 슬라이더 (배경 제거) */
