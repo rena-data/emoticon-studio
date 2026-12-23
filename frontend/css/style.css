@@ -741,16 +741,27 @@ body {
 }
 @keyframes mwSlideDown { from { opacity: 0; transform: translateY(-14px); } to { opacity: 1; transform: translateY(0); } }
 .mywork-head {
-  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   padding: 18px 20px 12px; border-bottom: 1px solid var(--line2);
 }
 .mywork-title-wrap h3 { margin: 0; font-size: 1.08rem; display: flex; align-items: center; gap: 8px; }
 .mywork-total { font-size: .76rem; font-weight: 600; color: var(--accent-ink); background: var(--accent-weak); padding: 2px 8px; border-radius: 12px; }
 .mywork-sub { margin: 4px 0 0; font-size: .78rem; color: var(--muted); }
-.mywork-head-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.mywork-head-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; flex-wrap: wrap; }
 .mywork-close { background: none; border: 0; font-size: 1.5rem; color: var(--muted); cursor: pointer; line-height: 1; padding: 2px 6px; border-radius: 6px; }
 .mywork-close:hover { background: var(--bg); color: var(--ink); }
 .mywork-filter { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 20px; border-bottom: 1px solid var(--line2); background: var(--bg); }
+.mywork-toast {
+  margin: 10px 20px 0; padding: 9px 12px; border-radius: 10px;
+  font-size: .82rem; font-weight: 600; line-height: 1.4;
+  background: var(--accent-weak); color: var(--accent-ink); border: 1px solid var(--accent);
+}
+.mywork-toast.hidden { display: none; }
+.mywork-toast.ok { background: #e7f6ee; color: #0f7a43; border-color: #86efac; }
+.mywork-toast.err { background: #fef2f2; color: #b91c1c; border-color: #fca5a5; }
+:root[data-theme="dark"] .mywork-toast.ok { background: rgba(52,194,127,.16); color: #6ee7b7; border-color: rgba(52,194,127,.45); }
+:root[data-theme="dark"] .mywork-toast.err { background: rgba(239,68,68,.16); color: #fca5a5; border-color: rgba(239,68,68,.45); }
+.mw-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); flex: 0 0 auto; }
 .mywork-filter .mwf {
   border: 1px solid var(--line); background: var(--card); color: var(--muted);
   border-radius: 16px; padding: 3px 11px; font-size: .78rem; cursor: pointer; transition: .12s;

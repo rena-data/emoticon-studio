@@ -340,3 +340,33 @@ def test_admin_auth_handles_non_ascii_keys_without_500(client, monkeypatch):
     monkeypatch.setenv("ADMIN_KEY", "ascii-secret")
     res_mixed = client.get("/api/admin/stats", params={"key": "한글키"})
     assert res_mixed.status_code == 403
+
+
+def test_my_work_json_backup_ui_and_js_markers(client):
+    html = client.get("/").text
+    js = client.get("/static/js/app.js").text
+    css = client.get("/static/css/style.css").text
+
+    # 1. Backup / Restore UI buttons, hidden JSON file input, and toast element
+    assert 'id="myWorkExportBtn"' in html
+    assert "💾 백업 저장(.json)" in html
+    assert 'id="myWorkImportBtn"' in html
+    assert "📂 백업 불러오기" in html
+    assert 'id="myWorkImportInput"' in html
+    assert 'accept="application/json,.json"' in html
+    assert 'id="myWorkToast"' in html
+    assert ".mywork-toast" in css
+
+    # 2. JS export/import functions, versioned schema, size limit, and sanitization
+    assert "function exportMyWorkBackup()" in js
+    assert "async function importMyWorkBackup(file)" in js
+    assert 'MY_WORK_BACKUP_SCHEMA = "emoticon-studio-my-work"' in js
+    assert "MY_WORK_BACKUP_VERSION = 1" in js
+    assert "MY_WORK_BACKUP_MAX_BYTES = 5 * 1024 * 1024" in js
+    assert "emoticon-studio-backup-" in js
+    assert "function parseMyWorkBackupPayload(parsed)" in js
+    assert "function sanitizeBackupItem(raw)" in js
+    assert "function isSafeThumbnailUrl(url)" in js
+    assert "data:image\\/(?:png|jpeg|jpg|webp|gif);base64," in js
+    assert "javascript|vbscript|data:text\\/html|data:image\\/svg\\+xml" in js
+    assert "건 복원 완료" in js

@@ -2176,10 +2176,199 @@ if ("serviceWorker" in navigator) {
 (function setupMyWorkHistory() {
   const STORAGE_KEY = "emoticon_studio_history_v1";
   const MAX_ITEMS = 20;
+  const MY_WORK_BACKUP_SCHEMA = "emoticon-studio-my-work";
+  const MY_WORK_BACKUP_VERSION = 1;
+  const MY_WORK_BACKUP_MAX_BYTES = 5 * 1024 * 1024;
+  const ALLOWED_MODES = new Set(["prompt", "toon", "artimg", "validate"]);
+  const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+  const UNSAFE_URL_KEY_RE = /(thumb|thumbnail|preview|src|url|avatar)/i;
+  const DANGEROUS_SCHEME_RE = /^\s*(?:javascript|vbscript|data:text\/html|data:image\/svg\+xml)/i;
+
   const openBtn = $("myWorkOpen"), countBadge = $("myWorkCount");
   const modal = $("myWorkModal"), closeBtn = $("myWorkClose"), clearBtn = $("myWorkClearBtn");
+  const exportBtn = $("myWorkExportBtn"), importBtn = $("myWorkImportBtn"), importInput = $("myWorkImportInput");
+  const toastEl = $("myWorkToast");
   const totalEl = $("myWorkTotal"), filterBar = $("myWorkFilter"), listEl = $("myWorkList");
   if (!openBtn || !modal || !listEl) return;
+
+  let toastTimer = null;
+  function showMyWorkToast(msg, cls = "ok") {
+    if (!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.className = "mywork-toast" + (cls ? " " + cls : "");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl.classList.add("hidden");
+    }, 3600);
+  }
+
+  function isSafeThumbnailUrl(url) {
+    if (typeof url !== "string") return false;
+    const trimmed = url.trim();
+    if (!trimmed || trimmed.length > 2 * 1024 * 1024) return false;
+    return SAFE_IMAGE_DATA_URL_RE.test(trimmed);
+  }
+
+  function sanitizePayload(value, depth = 0) {
+    if (depth > 6 || value === null || value === undefined) return null;
+    if (typeof value === "boolean") return value;
+    if (typeof value === "number") return Number.isFinite(value) ? value : null;
+    if (typeof value === "string") {
+      if (DANGEROUS_SCHEME_RE.test(value)) return "";
+      return value.slice(0, 20000);
+    }
+    if (Array.isArray(value)) {
+      return value.slice(0, 200).map((v) => sanitizePayload(v, depth + 1));
+    }
+    if (typeof value === "object") {
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+        if (UNSAFE_URL_KEY_RE.test(k) && typeof v === "string") {
+          if (isSafeThumbnailUrl(v)) out[k] = v.trim();
+          continue;
+        }
+        out[k] = sanitizePayload(v, depth + 1);
+      }
+      return out;
+    }
+    return null;
+  }
+
+  function sanitizeBackupItem(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const id = typeof raw.id === "string" ? raw.id.trim() : "";
+    if (!id || id.length > 128) return null;
+    if (typeof raw.ts !== "number" || !Number.isFinite(raw.ts) || raw.ts <= 0) return null;
+    const mode = typeof raw.mode === "string" ? raw.mode.trim() : "";
+    if (!ALLOWED_MODES.has(mode)) return null;
+
+    const item = {
+      id,
+      ts: Math.floor(raw.ts),
+      mode,
+      platform: typeof raw.platform === "string" ? raw.platform.trim().slice(0, 64) : "",
+      title: typeof raw.title === "string" ? raw.title.trim().slice(0, 120) : "",
+      summary: typeof raw.summary === "string" ? raw.summary.trim().slice(0, 240) : "",
+      promptText: typeof raw.promptText === "string" ? raw.promptText.slice(0, 20000) : "",
+      payload: raw.payload && typeof raw.payload === "object" && !Array.isArray(raw.payload)
+        ? sanitizePayload(raw.payload)
+        : null,
+    };
+
+    const rawThumb = typeof raw.thumbnail === "string" ? raw.thumbnail : (typeof raw.thumb === "string" ? raw.thumb : "");
+    if (rawThumb && isSafeThumbnailUrl(rawThumb)) {
+      item.thumbnail = rawThumb.trim();
+    }
+    return item;
+  }
+
+  function parseMyWorkBackupPayload(parsed) {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("지원하지 않는 백업 파일 형식입니다.");
+    }
+    if (parsed.schema !== MY_WORK_BACKUP_SCHEMA) {
+      throw new Error("이모티콘 스튜디오 백업 파일(schema)이 아닙니다.");
+    }
+    if (parsed.version !== MY_WORK_BACKUP_VERSION) {
+      throw new Error(`지원하지 않는 백업 버전입니다 (v${parsed.version}).`);
+    }
+    if (!Array.isArray(parsed.items)) {
+      throw new Error("백업 파일의 작업 목록(items)이 올바르지 않습니다.");
+    }
+    if (!parsed.items.length) {
+      throw new Error("백업 파일에 저장된 작업이 없습니다.");
+    }
+    const items = [];
+    let skipped = 0;
+    for (const raw of parsed.items) {
+      const clean = sanitizeBackupItem(raw);
+      if (clean) items.push(clean);
+      else skipped += 1;
+    }
+    if (!items.length) {
+      throw new Error("복원할 수 있는 유효한 작업 항목이 없습니다.");
+    }
+    return { items, skipped };
+  }
+
+  function exportMyWorkBackup() {
+    const items = loadHistory();
+    if (!items.length) {
+      showMyWorkToast("⚠️ 백업할 작업이 없습니다.", "err");
+      return false;
+    }
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const ymd = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+    const filename = `emoticon-studio-backup-${ymd}.json`;
+    const payload = {
+      schema: MY_WORK_BACKUP_SCHEMA,
+      version: MY_WORK_BACKUP_VERSION,
+      exported_at: now.toISOString(),
+      items,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showMyWorkToast(`💾 ${items.length}건 백업 저장 완료 (${filename})`, "ok");
+    return true;
+  }
+
+  async function importMyWorkBackup(file) {
+    if (!file) return false;
+    if (typeof file.size === "number" && file.size > MY_WORK_BACKUP_MAX_BYTES) {
+      showMyWorkToast("⚠️ 백업 파일 크기는 최대 5MB까지 지원합니다.", "err");
+      return false;
+    }
+    let parsed;
+    try {
+      const text = await file.text();
+      parsed = JSON.parse(text);
+    } catch {
+      showMyWorkToast("⚠️ 올바른 JSON 파일이 아닙니다.", "err");
+      return false;
+    }
+    let result;
+    try {
+      result = parseMyWorkBackupPayload(parsed);
+    } catch (e) {
+      showMyWorkToast(`⚠️ ${e.message || "백업 파일 검증에 실패했습니다."}`, "err");
+      return false;
+    }
+
+    const existing = loadHistory();
+    const byId = new Map();
+    existing.forEach((it) => byId.set(it.id, it));
+
+    let restoredCount = 0;
+    result.items.forEach((it) => {
+      const prev = byId.get(it.id);
+      if (!prev || it.ts >= prev.ts) {
+        byId.set(it.id, it);
+      }
+      restoredCount += 1;
+    });
+
+    const merged = [...byId.values()]
+      .sort((a, b) => b.ts - a.ts)
+      .slice(0, MAX_ITEMS);
+
+    if (!saveHistory(merged)) {
+      showMyWorkToast("⚠️ 브라우저 저장 공간이 부족해 복원에 실패했습니다.", "err");
+      return false;
+    }
+    renderList();
+    const skipNote = result.skipped ? ` · 형식 오류 ${result.skipped}건 제외` : "";
+    showMyWorkToast(`✅ ${restoredCount}건 복원 완료 (현재 ${merged.length}건 보관${skipNote})`, "ok");
+    return true;
+  }
 
   const MODE_META = {
     prompt: { label: "✨ 프롬프트", cls: "mode-prompt" },
@@ -2257,6 +2446,7 @@ if ("serviceWorker" in navigator) {
     }
     if (totalEl) totalEl.textContent = `${n}건`;
     if (clearBtn) clearBtn.disabled = n === 0;
+    if (exportBtn) exportBtn.disabled = n === 0;
   }
 
   function restoreWork(item) {
@@ -2323,6 +2513,14 @@ if ("serviceWorker" in navigator) {
         `<div class="mw-summary">${valBadge}<span>${esc(item.summary || "")}</span></div>` +
         `<div class="mw-actions"></div>`;
 
+      if (item.thumbnail && isSafeThumbnailUrl(item.thumbnail)) {
+        const thumbImg = document.createElement("img");
+        thumbImg.className = "mw-thumb";
+        thumbImg.src = item.thumbnail;
+        thumbImg.alt = item.title || "작업 썸네일";
+        qs(card, ".mw-summary").prepend(thumbImg);
+      }
+
       const actions = qs(card, ".mw-actions");
       const restoreBtn = document.createElement("button");
       restoreBtn.type = "button";
@@ -2361,6 +2559,7 @@ if ("serviceWorker" in navigator) {
   }
   function closeModal() {
     modal.classList.add("hidden");
+    if (toastEl) toastEl.classList.add("hidden");
   }
 
   openBtn.addEventListener("click", openModal);
@@ -2369,6 +2568,27 @@ if ("serviceWorker" in navigator) {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !modal.classList.contains("hidden")) closeModal();
   });
+
+  if (exportBtn) {
+    exportBtn.addEventListener("click", () => {
+      exportMyWorkBackup();
+    });
+  }
+
+  if (importBtn && importInput) {
+    importBtn.addEventListener("click", () => {
+      importInput.value = "";
+      importInput.click();
+    });
+    importInput.addEventListener("change", async () => {
+      const file = importInput.files && importInput.files[0];
+      try {
+        if (file) await importMyWorkBackup(file);
+      } finally {
+        importInput.value = "";
+      }
+    });
+  }
 
   if (clearBtn) {
     clearBtn.addEventListener("click", () => {
