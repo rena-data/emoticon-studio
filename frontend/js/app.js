@@ -804,9 +804,18 @@ function setupTool(section) {
 (function setupChecker() {
   let items = [], bg = "checker", current = [], chkDragFrom = -1;
   let lastServerReport = null, serverFilter = "all", lastSpec = null;
+  const fileIds = new WeakMap();
+  let nextFileId = 1;
+  const getFileId = (f) => {
+    if (!f) return "";
+    let id = fileIds.get(f);
+    if (!id) { id = `f${nextFileId++}`; fileIds.set(f, id); }
+    return id;
+  };
+  const findCurrentIndexById = (fileId) => (fileId ? current.findIndex((f) => getFileId(f) === fileId) : -1);
   const grid = $("chkGrid"), box = $("chkBox"), preview = $("chkPreview"), platSel = $("chkPlatform"), chkList = $("chkList");
   const srvStatus = $("chkServerStatus"), srvSummary = $("chkServerSummary"), srvFilterBar = $("chkServerFilter");
-  const srvTableWrap = $("chkServerTableWrap"), srvRevalBtn = $("chkServerRevalidate"), srvZipBtn = $("chkServerZipBtn");
+  const srvTableWrap = $("chkServerTableWrap"), srvRevalBtn = $("chkServerRevalidate"), srvOptBtn = $("chkAutoOptimizeBtn"), srvZipBtn = $("chkServerZipBtn");
   const iphoneEl = qs(preview, ".iphone"), themeToggle = $("chkThemeToggle");
 
   function syncThemeToggle(isDark) {
@@ -942,6 +951,11 @@ function setupTool(section) {
           if (current.length === items.length) {
             const [mFile] = current.splice(chkDragFrom, 1); current.splice(idx, 0, mFile);
           }
+          if (lastServerReport && Array.isArray(lastServerReport.items) && lastServerReport.items.length === items.length) {
+            const [mRep] = lastServerReport.items.splice(chkDragFrom, 1);
+            lastServerReport.items.splice(idx, 0, mRep);
+            renderServerTable();
+          }
           render(lastSpec || spec);
         }
       });
@@ -1021,9 +1035,69 @@ function setupTool(section) {
     }
   }
 
+  function updateAutoOptimizeBtn(report) {
+    if (!srvOptBtn) return;
+    if (!current.length) {
+      srvOptBtn.hidden = true;
+      srvOptBtn.disabled = true;
+      srvOptBtn.classList.remove("is-needed");
+      return;
+    }
+    srvOptBtn.hidden = false;
+    srvOptBtn.disabled = false;
+    const failedCount = report && report.summary ? (report.summary.failed_files || 0) : 0;
+    srvOptBtn.classList.toggle("is-needed", failedCount > 0);
+    srvOptBtn.textContent = failedCount > 0
+      ? `🛠️ 규격 자동 보정 (${failedCount}장)`
+      : "🛠️ 규격 자동 보정";
+    srvOptBtn.title = failedCount > 0
+      ? `규격 미달 이미지 ${failedCount}장을 선택한 플랫폼 규격에 맞게 자동 보정하고 재검수합니다.`
+      : "업로드된 이미지를 선택한 플랫폼 규격에 맞게 자동 보정하고 재검수합니다.";
+  }
+
+  function downloadSingleFile(file) {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = file.name || "optimized.png";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function optimizeSingleFile(file, itemReport) {
+    const needsBgRemove = Boolean(
+      itemReport && (itemReport.checks || []).some((c) => c.id === "transparency" && c.status === "fail")
+    );
+    const fd = new FormData();
+    fd.append("file", file, file.name || "emoticon.png");
+    fd.append("platform", platSel.value);
+    fd.append("kind", "main");
+    fd.append("remove_bg", needsBgRemove ? "true" : "false");
+    const res = await fetch("/api/optimize", { method: "POST", body: fd });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const msg = res.status === 429
+        ? (err.detail || "요청 한도(429)를 초과했습니다. 잠시 후 다시 시도해주세요.")
+        : (err.detail || "규격 자동 보정 실패");
+      const error = new Error(msg);
+      error.status = res.status;
+      throw error;
+    }
+    const blob = await res.blob();
+    const actions = res.headers.get("X-Optimize-Actions") || "";
+    const sizeKb = res.headers.get("X-Size-KB") || "";
+    const stem = (file.name || "emoticon").replace(/\.[^.]+$/, "");
+    const outFile = new File([blob], `${stem}.png`, { type: blob.type || "image/png" });
+    return { file: outFile, actions, sizeKb };
+  }
+
   function resetServerPanel() {
     lastServerReport = null;
     if (srvRevalBtn) srvRevalBtn.disabled = true;
+    updateAutoOptimizeBtn(null);
     updateServerZipBtn(null, "", 0);
     if (srvSummary) { srvSummary.innerHTML = ""; srvSummary.hidden = true; }
     if (srvFilterBar) srvFilterBar.hidden = true;
@@ -1062,10 +1136,19 @@ function setupTool(section) {
       if (m.size_kb != null) metaParts.push(`${m.size_kb}KB`);
       if (m.format) metaParts.push(m.format);
       if (m.dpi) metaParts.push(`${m.dpi}dpi`);
+      const fileId = item._fileId || "";
+      const matchedIdx = findCurrentIndexById(fileId);
+      const optBtnHtml = !item.passed && matchedIdx >= 0
+        ? `<button type="button" class="mini val-row-opt" data-file-id="${esc(fileId)}">🛠️ 자동 보정</button>`
+        : "";
+      const dlBtnHtml = matchedIdx >= 0
+        ? `<button type="button" class="mini val-row-dl" data-file-id="${esc(fileId)}">⬇️ 다운로드</button>`
+        : "";
       rows.push(
         `<tr class="val-file-row"><td colspan="5">` +
           `${badgeHtml(itemStatus)} ${esc(item.filename || `#${idx + 1}`)}` +
           (metaParts.length ? `<span class="val-file-meta">${esc(metaParts.join(" · "))}</span>` : "") +
+          (optBtnHtml || dlBtnHtml ? `<span class="val-file-actions">${optBtnHtml}${dlBtnHtml}</span>` : "") +
         `</td></tr>`
       );
       checks.forEach((c) => {
@@ -1090,6 +1173,34 @@ function setupTool(section) {
         `</table>`;
     }
     srvTableWrap.hidden = false;
+    qsa(srvTableWrap, ".val-row-opt").forEach((btn) => btn.addEventListener("click", async () => {
+      const fileId = btn.dataset.fileId || "";
+      const idx = findCurrentIndexById(fileId);
+      if (idx < 0 || !current[idx]) return;
+      btn.disabled = true;
+      btn.textContent = "보정 중…";
+      setStatus(srvStatus, `🛠️ ${current[idx].name} 규격 자동 보정 중… (POST /api/optimize)`);
+      try {
+        const repItem = (lastServerReport && lastServerReport.items || []).find((it) => it._fileId === fileId) || null;
+        const { file: fixed, actions, sizeKb } = await optimizeSingleFile(current[idx], repItem);
+        current[idx] = fixed;
+        const { validated } = await run(current);
+        if (validated) {
+          const detail = [sizeKb ? `${sizeKb}KB` : "", actions].filter(Boolean).join(" · ");
+          setStatus(srvStatus, `✅ ${fixed.name} 자동 보정 및 재검수 완료${detail ? ` (${detail})` : ""}`, "ok");
+        } else {
+          setStatus(srvStatus, `⚠️ ${fixed.name} 보정은 완료되었으나 서버 재검수에 실패했습니다. '🔄 서버 재검수'를 다시 시도해주세요.`, "err");
+        }
+      } catch (e) {
+        setStatus(srvStatus, "⚠️ 자동 보정 실패: " + e.message, "err");
+        btn.disabled = false;
+        btn.textContent = "🛠️ 자동 보정";
+      }
+    }));
+    qsa(srvTableWrap, ".val-row-dl").forEach((btn) => btn.addEventListener("click", () => {
+      const idx = findCurrentIndexById(btn.dataset.fileId || "");
+      if (idx >= 0 && current[idx]) downloadSingleFile(current[idx]);
+    }));
   }
 
   function renderServerReport(data) {
@@ -1116,6 +1227,7 @@ function setupTool(section) {
       else if (overallStatus === "warn") setStatus(srvStatus, `⚠️ 규격 통과(경고 ${warnChecks}건 확인 필요)`);
       else setStatus(srvStatus, `❌ 규격 미달 항목 ${failChecks}건 — 아래 빨간색 항목을 수정하세요`, "err");
     }
+    updateAutoOptimizeBtn(data);
     updateServerZipBtn(data, overallStatus, failChecks);
     if (window.__recordWork) {
       const stLabel = overallStatus === "pass" ? "PASS" : overallStatus === "warn" ? "WARN" : "FAIL";
@@ -1141,9 +1253,10 @@ function setupTool(section) {
   }
 
   async function runServerValidate(files) {
-    if (!files || !files.length || !srvStatus) return;
+    if (!files || !files.length || !srvStatus) return false;
     if (srvRevalBtn) srvRevalBtn.disabled = true;
     setStatus(srvStatus, `서버 규격 검수 중… (${files.length}장 → POST /api/validate)`);
+    const snapshotIds = files.map((f) => getFileId(f));
     const fd = new FormData();
     fd.append("platform", platSel.value);
     files.forEach((f) => fd.append("files", f, f.name || "emote.png"));
@@ -1151,16 +1264,75 @@ function setupTool(section) {
       const res = await fetch("/api/validate", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "서버 검수 실패");
+      (data.items || []).forEach((it, i) => { it._fileId = snapshotIds[i] || ""; });
       renderServerReport(data);
+      return true;
     } catch (e) {
+      lastServerReport = null;
       if (srvSummary) srvSummary.hidden = true;
       if (srvFilterBar) srvFilterBar.hidden = true;
       if (srvTableWrap) srvTableWrap.hidden = true;
+      updateAutoOptimizeBtn(null);
       updateServerZipBtn(null, "", 0);
       setStatus(srvStatus, "⚠️ 서버 검수 오류: " + e.message, "err");
+      return false;
     } finally {
       if (srvRevalBtn) srvRevalBtn.disabled = !current.length;
     }
+  }
+
+  if (srvOptBtn) {
+    srvOptBtn.addEventListener("click", async () => {
+      if (!current.length) return;
+      const repItems = (lastServerReport && lastServerReport.items) || [];
+      const failedTargets = repItems
+        .filter((it) => !it.passed)
+        .map((it) => ({ fileId: it._fileId || "", repItem: it }))
+        .filter((t) => findCurrentIndexById(t.fileId) >= 0);
+      const targets = failedTargets.length
+        ? failedTargets
+        : current.map((f) => {
+            const fid = getFileId(f);
+            return { fileId: fid, repItem: repItems.find((it) => it._fileId === fid) || null };
+          });
+      const prevLabel = srvOptBtn.textContent;
+      srvOptBtn.disabled = true;
+      srvOptBtn.textContent = "🛠️ 보정 중…";
+      setStatus(srvStatus, `🛠️ ${targets.length}장 규격 자동 보정 중… (POST /api/optimize)`);
+      let doneCount = 0;
+      let lastSizeKb = "";
+      try {
+        for (const t of targets) {
+          const curIdx = findCurrentIndexById(t.fileId);
+          if (curIdx < 0 || !current[curIdx]) continue;
+          const { file: fixed, sizeKb } = await optimizeSingleFile(current[curIdx], t.repItem);
+          current[curIdx] = fixed;
+          doneCount += 1;
+          lastSizeKb = sizeKb;
+        }
+        const { validated } = await run(current);
+        if (validated) {
+          const sizeNote = doneCount === 1 && lastSizeKb ? ` · ${lastSizeKb}KB` : "";
+          setStatus(srvStatus, `✅ ${doneCount}장 규격 자동 보정 및 재검수 완료${sizeNote}`, "ok");
+        } else {
+          setStatus(srvStatus, `⚠️ ${doneCount}장 보정은 완료되었으나 서버 재검수에 실패했습니다. '🔄 서버 재검수'를 다시 시도해주세요.`, "err");
+        }
+      } catch (e) {
+        if (doneCount > 0) await run(current);
+        if (e && e.status === 429) {
+          setStatus(
+            srvStatus,
+            `⚠️ 요청 한도(429) 초과로 ${doneCount}/${targets.length}장까지만 보정되었습니다. 잠시 후 다시 시도해주세요.`,
+            "err"
+          );
+        } else {
+          setStatus(srvStatus, "⚠️ 규격 자동 보정 실패: " + e.message, "err");
+        }
+      } finally {
+        srvOptBtn.disabled = !current.length;
+        if (!lastServerReport) srvOptBtn.textContent = prevLabel;
+      }
+    });
   }
 
   if (srvZipBtn) {
@@ -1217,9 +1389,10 @@ function setupTool(section) {
   if (srvRevalBtn) srvRevalBtn.addEventListener("click", () => { if (current.length) runServerValidate(current); });
 
   async function run(files) {
-    const [{ spec, out }] = await Promise.all([inspect(files), runServerValidate(files)]);
+    const [{ spec, out }, validated] = await Promise.all([inspect(files), runServerValidate(files)]);
     items = out;
     render(spec);
+    return { validated };
   }
 
   wireDropzone($("chkZone"), $("chkInput"), async (files) => {

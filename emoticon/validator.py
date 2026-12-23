@@ -99,9 +99,10 @@ def validate_image(raw_bytes: bytes, spec: Spec, filename: str = "") -> dict:
                 f"파일 크기({size_kb}KB)가 제한({limit_kb}KB)을 초과했습니다.",
             ))
 
-    # 4. 투명 배경 (알파 채널 + 실제 투명 픽셀 + 비어있지 않음)
-    has_alpha_band = "A" in img.getbands()
-    alpha_min, alpha_max = (img.getchannel("A").getextrema() if has_alpha_band else (255, 255))
+    # 4. 투명 배경 (알파 채널 또는 팔레트 tRNS 투명 데이터 + 실제 투명 픽셀 + 비어있지 않음)
+    rgba = img.convert("RGBA")
+    has_alpha_band = "A" in img.getbands() or bool(getattr(img, "has_transparency_data", False))
+    alpha_min, alpha_max = (rgba.getchannel("A").getextrema() if has_alpha_band else (255, 255))
     if not has_alpha_band:
         checks.append(_check(
             "transparency", "투명 배경", "fail", orig_mode, "RGBA (투명 배경)",
@@ -142,7 +143,6 @@ def validate_image(raw_bytes: bytes, spec: Spec, filename: str = "") -> dict:
         ))
 
     # 6. 안전 여백 (콘텐츠 바운딩 박스가 spec.margin 이내인지 확인)
-    rgba = img.convert("RGBA")
     bbox = rgba.getchannel("A").getbbox() if has_alpha_band else rgba.getbbox()
     if not bbox:
         checks.append(_check(
