@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>이모티콘 스튜디오 — 이모티콘·인스타툰·캐릭터 이미지</title>
   <meta name="description" content="이모티콘·인스타툰·캐릭터 이미지를 한곳에서 만드는 완전 무료 제작 스튜디오." />
-  <meta name="theme-color" content="#4f46e5" />
+  <meta name="theme-color" content="#18181B" />
   <meta property="og:title" content="이모티콘 스튜디오" />
   <meta property="og:description" content="이모티콘부터 인스타툰까지, AI로 캐릭터 콘텐츠를 한곳에서." />
   <meta property="og:type" content="website" />
@@ -25,32 +25,32 @@
 <div class="app">
   <!-- SIDEBAR -->
   <aside class="sidebar">
-    <div class="brand"><span class="logo">🎨</span> 이모티콘 스튜디오</div>
-    <div class="theme-row"><span>🔸 테마 변경</span>
+    <div class="brand"><span class="logo" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="10" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r="1.25" fill="currentColor" stroke="none"/><path d="M8.5 14.5c1 1.3 2.2 2 3.5 2s2.5-.7 3.5-2"/></svg></span> 이모티콘 스튜디오</div>
+    <div class="theme-row"><span class="theme-label"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg> 테마 변경</span>
       <button class="theme-switch" id="themeToggle" aria-label="라이트/다크 모드 전환" title="라이트 · 다크 모드"><span class="ts-knob"></span></button>
     </div>
     <div class="mywork-row">
       <button type="button" class="mywork-trigger" id="myWorkOpen" aria-haspopup="dialog" aria-controls="myWorkModal">
-        <span>📂 내 작업</span>
+        <span class="mywork-trigger-label"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> 내 작업</span>
         <span class="mywork-badge" id="myWorkCount">0</span>
       </button>
     </div>
     <nav class="nav" aria-label="주요 메뉴">
-      <button class="nav-item active" data-view="home"><span>🏠</span> 홈</button>
+      <button class="nav-item active" data-view="home"><span class="nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/><path d="M9 21v-6h6v6"/></svg></span> 홈</button>
       <p class="nav-group">캐릭터 제작</p>
-      <button class="nav-item" data-view="create"><span>✨</span> 스케치로 세트 만들기</button>
-      <button class="nav-item" data-view="toon"><span>📖</span> 인스타툰 만들기</button>
-      <button class="nav-item" data-view="artimg"><span>🖼️</span> 이미지 만들기</button>
+      <button class="nav-item" data-view="create"><span class="nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 3v3m-1.5-1.5h3M5 17v2m-1-1h2"/></svg></span> 스케치로 세트 만들기</button>
+      <button class="nav-item" data-view="toon"><span class="nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H10a3 3 0 0 1 3 3v14a2 2 0 0 0-2-2H4.5A2.5 2.5 0 0 0 2 20.5z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H14a3 3 0 0 0-3 3v14a2 2 0 0 1 2-2h6.5a2.5 2.5 0 0 1 2.5 2.5z"/></svg></span> 인스타툰 만들기</button>
+      <button class="nav-item" data-view="artimg"><span class="nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-4.5-4.5L9 18"/></svg></span> 이미지 만들기</button>
       <p class="nav-group">도구</p>
-      <button class="nav-item" data-view="cut"><span>✂️</span> 시트 컷 분리</button>
-      <button class="nav-item" data-view="bg"><span>🧼</span> 배경 제거</button>
-      <button class="nav-item" data-view="outline"><span>⬜</span> 흰 테두리</button>
-      <button class="nav-item" data-view="resize"><span>📐</span> 규격 변환</button>
-      <button class="nav-item" data-view="animate"><span>🎞️</span> 움직이는 변환</button>
-      <button class="nav-item" data-view="check"><span>🔍</span> 검수 · 미리보기</button>
+      <button class="nav-item" data-view="cut"><span class="nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M20 4 8.1 15.9"/><path d="M8.1 8.1 20 20"/></svg></span> 시트 컷 분리</button>
+      <button class="nav-item" data-view="bg"><span class="nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3a2 2 0 0 1 0-2.8L13.6 3a2 2 0 0 1 2.8 0l4.9 4.9a2 2 0 0 1 0 2.8L11 21z"/><path d="M22 21H7"/><path d="m10 6.6 7.4 7.4"/></svg></span> 배경 제거</button>
+      <button class="nav-item" data-view="outline"><span class="nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><rect x="8" y="8" width="8" height="8" rx="1.5" stroke-dasharray="2 2"/></svg></span> 흰 테두리</button>
+      <button class="nav-item" data-view="resize"><span class="nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg></span> 규격 변환</button>
+      <button class="nav-item" data-view="animate"><span class="nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/><polygon points="10.5 9.5 14.5 12 10.5 14.5" fill="currentColor" stroke="none"/></svg></span> 움직이는 변환</button>
+      <button class="nav-item" data-view="check"><span class="nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><path d="m8.5 11 1.8 1.8 3.4-3.6"/></svg></span> 검수 · 미리보기</button>
       <p class="nav-group">정보</p>
-      <button class="nav-item" data-view="guide"><span>🔖</span> 가이드 · 바로가기</button>
-      <button class="nav-item" data-view="info"><span>💡</span> 정보 · 도구</button>
+      <button class="nav-item" data-view="guide"><span class="nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg></span> 가이드 · 바로가기</button>
+      <button class="nav-item" data-view="info"><span class="nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></span> 정보 · 도구</button>
     </nav>
     <div class="side-foot">
       <nav class="foot-links" aria-label="약관 및 정책">
