@@ -116,6 +116,25 @@
         <p class="lead">스케치 한 장을 올리면 캐릭터를 인식하고, 원하는 상황별 프롬프트를 만들어 드립니다.<br> 생성은 무료 ChatGPT·Gemini 웹에서 시도해주세요.</p>
       </header>
 
+      <!-- SQLite 워크스페이스 저장 / 불러오기 -->
+      <div class="studio-toolbar" id="workspaceBar" aria-label="프로젝트 워크스페이스 저장 및 불러오기">
+        <div class="studio-toolbar-head">
+          <span class="studio-badge">WORKSPACE · SQLite</span>
+          <strong>워크스페이스 저장 · 불러오기</strong>
+          <span class="hint">캐릭터 DNA · 슬롯 프롬프트 · QA 점수를 서버 DB에 영속 저장합니다.</span>
+        </div>
+        <div class="studio-toolbar-row">
+          <input type="text" id="wsNameInput" placeholder="프로젝트 이름 (예: 몽이 카톡 32종)" autocomplete="off" />
+          <button type="button" class="btn primary" id="wsSaveBtn">💾 워크스페이스 저장</button>
+          <select id="wsSelect" aria-label="저장된 워크스페이스 선택">
+            <option value="">저장된 워크스페이스 선택…</option>
+          </select>
+          <button type="button" class="btn" id="wsLoadBtn">📂 불러오기</button>
+          <button type="button" class="btn ghost" id="wsDeleteBtn">삭제</button>
+        </div>
+        <p class="status" id="wsStatus"></p>
+      </div>
+
       <!-- step 1 -->
       <div class="panel">
         <div class="panel-num">1</div>
@@ -219,9 +238,56 @@
           </div>
 
           <div class="prompt-actions" id="promptActions" hidden>
+            <button class="btn primary" id="genPreviewBtn">✨ 원클릭 팩 프리뷰 생성</button>
+            <button class="btn" id="runQaBtn">🛡️ 심사 반려 사전 QA 리포트</button>
             <button class="btn" id="copyAllBtn">📋 전체 복사</button>
             <button class="btn" id="downloadTxtBtn">⬇️ .txt 저장</button>
           </div>
+          <p class="status" id="studioActionStatus"></p>
+
+          <!-- 원클릭 팩 프리뷰 결과 패널 -->
+          <div class="studio-panel hidden" id="packPreviewPanel">
+            <div class="studio-panel-head">
+              <div>
+                <span class="studio-badge">E2E PREVIEW</span>
+                <h4>✨ 원클릭 팩 프리뷰 <small id="previewMeta"></small></h4>
+              </div>
+              <div class="studio-panel-tools">
+                <span class="bgtoggle" id="previewBgToggle">
+                  <button type="button" class="chip active" data-bg="checker">체커</button>
+                  <button type="button" class="chip" data-bg="light">라이트</button>
+                  <button type="button" class="chip" data-bg="dark">다크</button>
+                </span>
+                <button type="button" class="btn sm" id="previewZipBtn" hidden>⬇️ 프리뷰 ZIP</button>
+              </div>
+            </div>
+            <div class="grid preview-grid" id="packPreviewGrid"></div>
+          </div>
+
+          <!-- 심사 반려 사전 QA 리포트 패널 -->
+          <div class="studio-panel hidden" id="qaReportPanel">
+            <div class="studio-panel-head">
+              <div>
+                <span class="studio-badge">APPROVAL QA</span>
+                <h4>🛡️ 심사 반려 사전 QA 리포트</h4>
+              </div>
+              <div class="qa-score-pill" id="qaScorePill">
+                <span class="qa-grade" id="qaGrade">-</span>
+                <span class="qa-score-num"><b id="qaScore">0</b>/100</span>
+              </div>
+            </div>
+            <p class="qa-summary" id="qaSummary"></p>
+            <div class="qa-cats" id="qaCategories"></div>
+            <div class="qa-section" id="qaRisksWrap" hidden>
+              <h5>⚠️ 감지된 반려 리스크</h5>
+              <ul class="qa-risks" id="qaRisks"></ul>
+            </div>
+            <div class="qa-section">
+              <h5>💡 개선 제안</h5>
+              <ul class="qa-suggestions" id="qaSuggestions"></ul>
+            </div>
+          </div>
+
           <ol class="prompts" id="promptList"></ol>
 
           <details class="guide">

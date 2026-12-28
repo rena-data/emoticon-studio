@@ -33,6 +33,7 @@ from emoticon.generate import (  # noqa: E402
     personas_for,
     sample_situations,
 )
+from emoticon.image_provider import DEFAULT_PREVIEW_SIZE, generate_pack_preview  # noqa: E402
 from emoticon.images import (  # noqa: E402
     MOTIONS,
     InvalidImageError,
@@ -45,9 +46,11 @@ from emoticon.images import (  # noqa: E402
     split_sheet,
 )
 from emoticon.optimizer import optimize_for_platform  # noqa: E402
+from emoticon.qa_reviewer import review_pack  # noqa: E402
 from emoticon.specs import PLATFORMS, get_spec  # noqa: E402
 from emoticon.toon import MAX_PANELS, storyboard  # noqa: E402
 from emoticon.validator import validate_pack  # noqa: E402
+from emoticon.workspace_store import get_workspace_store  # noqa: E402
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
@@ -65,7 +68,7 @@ ALLOWED_ORIGINS = [
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_methods=["GET", "POST", "HEAD", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "HEAD", "OPTIONS"],
     allow_headers=["Content-Type"],
     expose_headers=["X-Optimize-Actions", "X-Size-KB", "X-Within-Limit", "X-Dimensions"],
 )
@@ -743,6 +746,167 @@ async def download_zip_ep(job_id: str, main_slot: int | None = None):
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{safe_fname}_emoticons.zip"'},
     )
+
+
+# --- 5) SQLite 영속 프로젝트 워크스페이스 CRUD --------------------------------
+@app.get("/api/workspaces")
+async def list_workspaces_ep(limit: int = 50):
+    store = get_workspace_store()
+    items = await asyncio.to_thread(store.list_workspaces, limit)
+    return {"items": items, "total": len(items)}
+
+
+@app.post("/api/workspaces")
+async def save_workspace_ep(request: Request, data: dict):
+    _rate_limit(request, "workspaces_write", max_requests=60)
+    if not isinstance(data, dict):
+        raise HTTPException(400, "유효한 JSON 객체가 필요합니다.")
+    platform = data.get("platform")
+    if platform:
+        _spec_or_400(str(platform))
+    store = get_workspace_store()
+    try:
+        saved = await asyncio.to_thread(store.create_or_update_workspace, data)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return saved
+
+
+@app.get("/api/workspaces/{workspace_id}")
+async def get_workspace_ep(workspace_id: str):
+    store = get_workspace_store()
+    ws = await asyncio.to_thread(store.get_workspace, workspace_id)
+    if ws is None:
+        raise HTTPException(404, "워크스페이스를 찾을 수 없습니다.")
+    return ws
+
+
+@app.delete("/api/workspaces/{workspace_id}")
+async def delete_workspace_ep(request: Request, workspace_id: str):
+    _rate_limit(request, "workspaces_write", max_requests=60)
+    store = get_workspace_store()
+    deleted = await asyncio.to_thread(store.delete_workspace, workspace_id)
+    if not deleted:
+        raise HTTPException(404, "삭제할 워크스페이스를 찾을 수 없습니다.")
+    return {"ok": True, "id": workspace_id}
+
+
+# --- 6) 심사 반려 사전 QA 리포트 ----------------------------------------------
+@app.post("/api/qa-review")
+async def qa_review_ep(request: Request, data: dict):
+    _rate_limit(request, "qa_review", max_requests=60)
+    if not isinstance(data, dict):
+        raise HTTPException(400, "유효한 JSON 객체가 필요합니다.")
+    spec = _spec_or_400(str(data.get("platform") or "kakao_static"))
+    slots = data.get("prompts")
+    if slots is None:
+        slots = data.get("slots")
+    if slots is None:
+        slots = data.get("situations")
+    if not isinstance(slots, list):
+        raise HTTPException(400, "prompts(또는 slots/situations) 목록이 필요합니다.")
+    image_specs = data.get("image_specs")
+    if image_specs is not None and not isinstance(image_specs, list):
+        raise HTTPException(400, "image_specs 는 목록이어야 합니다.")
+
+    report = await asyncio.to_thread(review_pack, slots, spec, image_specs=image_specs)
+
+    workspace_id = data.get("workspace_id")
+    if isinstance(workspace_id, str) and workspace_id.strip():
+        store = get_workspace_store()
+        await asyncio.to_thread(
+            store.append_qa_snapshot,
+            workspace_id.strip(),
+            {
+                "platform": report["platform"],
+                "score": report["score"],
+                "grade": report["grade"],
+                "summary": report["summary"],
+            },
+        )
+    return report
+
+
+# --- 7) 원클릭 E2E 스티커 팩 프리뷰 생성 --------------------------------------
+@app.post("/api/generate-pack-preview")
+async def generate_pack_preview_ep(request: Request, data: dict):
+    _rate_limit(request, "pack_preview", max_requests=30)
+    if not isinstance(data, dict):
+        raise HTTPException(400, "유효한 JSON 객체가 필요합니다.")
+    spec = _spec_or_400(str(data.get("platform") or "kakao_static"))
+    character = data.get("character") if isinstance(data.get("character"), dict) else {}
+    prompts = data.get("prompts") if isinstance(data.get("prompts"), list) else None
+    situations = data.get("situations") if isinstance(data.get("situations"), list) else None
+    style = data.get("style", "") if isinstance(data.get("style"), str) else ""
+    props = data.get("props") if isinstance(data.get("props"), list) else None
+    provider_name = data.get("provider") if isinstance(data.get("provider"), str) else None
+
+    try:
+        limit = max(1, min(int(data.get("limit", 8)), 24))
+    except (TypeError, ValueError):
+        limit = 8
+
+    if not prompts:
+        # character가 없으면 기본 마스코트 DNA로 프로토타입 팩을 즉시 체험할 수 있게 보정
+        base_char = character or {
+            "name": "몽이",
+            "species_type": "cat",
+            "one_line_identity": "a cute round cream mascot character",
+            "colors": [
+                {"part": "body", "hex": "#FFF3E0", "name": "cream"},
+                {"part": "cheeks", "hex": "#FFB6C1", "name": "pink"},
+            ],
+            "distinctive_features": ["soft rounded ears", "cheerful eyes"],
+            "art_style": "flat 2D kawaii sticker",
+            "line": {"weight": "bold", "color": "#2E282A"},
+        }
+        pack = await asyncio.to_thread(
+            generate_prompt_pack,
+            spec,
+            character=base_char,
+            situations=situations or None,
+            style=style,
+            props=props or None,
+        )
+        prompts = pack["prompts"]
+        character = pack["character"]
+
+    try:
+        result = await asyncio.to_thread(
+            generate_pack_preview,
+            prompts,
+            character,
+            spec,
+            limit=limit,
+            provider_name=provider_name,
+            size=DEFAULT_PREVIEW_SIZE,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(400, str(e)) from e
+
+    file_map = result.pop("_files", {})
+    _reserve_job_slot()
+    job_id = uuid.uuid4().hex
+    _JOBS[job_id] = {
+        "platform": spec.key,
+        "files": file_map,
+        "main_slot": 0,
+        "ts": time.time(),
+    }
+    result["job_id"] = job_id
+
+    workspace_id = data.get("workspace_id")
+    if isinstance(workspace_id, str) and workspace_id.strip():
+        store = get_workspace_store()
+        await asyncio.to_thread(
+            store.append_export_event,
+            workspace_id.strip(),
+            {"kind": "pack_preview", "provider": result["provider"], "count": result["count"]},
+        )
+
+    return result
 
 
 def _spec_or_400(platform: str):

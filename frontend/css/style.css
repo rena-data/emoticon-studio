@@ -832,6 +832,88 @@ body {
 :root[data-theme="dark"] .mw-mode.mode-validate { background: rgba(52,194,127,.18); color: #5ce09e; }
 :root[data-theme="dark"] .mywork-trigger:hover { background: #23252C; border-color: #3F4350; }
 
+/* ---- Studio Tooling Light: Workspace / E2E Preview / Approval QA ---- */
+.studio-toolbar {
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r);
+  padding: 14px 18px; margin-bottom: 14px;
+}
+.studio-toolbar-head {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;
+  font-size: .9rem;
+}
+.studio-toolbar-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.studio-toolbar-row input[type="text"],
+.studio-toolbar-row select {
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px;
+  font-size: .86rem; background: var(--card); color: var(--ink);
+  min-width: 180px; flex: 1 1 180px;
+}
+.studio-toolbar-row input[type="text"]:focus,
+.studio-toolbar-row select:focus {
+  border-color: var(--focus); outline: 2px solid var(--focus-ring); outline-offset: 0;
+}
+.studio-badge {
+  display: inline-block; font-size: .64rem; font-weight: 700; letter-spacing: .05em;
+  padding: 2px 7px; border-radius: 6px;
+  background: var(--accent-weak); color: var(--accent-ink); border: 1px solid var(--line);
+}
+.studio-panel {
+  border: 1px solid var(--line); border-radius: var(--r);
+  background: var(--bg); padding: 14px 16px; margin: 12px 0 16px;
+}
+.studio-panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
+}
+.studio-panel-head h4 { margin: 4px 0 0; font-size: .96rem; color: var(--ink); }
+.studio-panel-head h4 small { font-weight: 400; color: var(--muted); font-size: .78rem; margin-left: 6px; }
+.studio-panel-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.preview-grid { margin-top: 8px; }
+.qa-score-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 999px;
+  padding: 4px 12px 4px 6px; font-variant-numeric: tabular-nums;
+}
+.qa-grade {
+  display: inline-grid; place-items: center; width: 28px; height: 28px;
+  border-radius: 50%; font-weight: 800; font-size: .86rem;
+  background: var(--accent); color: var(--accent-fg);
+}
+.qa-grade.grade-S { background: #0f9d58; color: #fff; }
+.qa-grade.grade-A { background: #2563eb; color: #fff; }
+.qa-grade.grade-B { background: #d97706; color: #fff; }
+.qa-grade.grade-C { background: #dc2626; color: #fff; }
+.qa-score-num { font-size: .84rem; color: var(--muted); }
+.qa-score-num b { font-size: 1.05rem; color: var(--ink); }
+.qa-summary { margin: 0 0 12px; font-size: .88rem; color: var(--ink); font-weight: 500; }
+.qa-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.qa-cat {
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px;
+}
+.qa-cat-top { display: flex; justify-content: space-between; font-size: .8rem; font-weight: 600; margin-bottom: 5px; }
+.qa-bar { height: 6px; background: var(--line2); border-radius: 999px; overflow: hidden; margin-bottom: 5px; }
+.qa-bar > i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.qa-bar > i.pass { background: #0f9d58; }
+.qa-bar > i.warn { background: #d97706; }
+.qa-bar > i.fail { background: #dc2626; }
+.qa-cat-detail { font-size: .75rem; color: var(--muted); }
+.qa-section { margin-top: 10px; }
+.qa-section h5 { margin: 0 0 6px; font-size: .82rem; color: var(--muted); }
+.qa-risks, .qa-suggestions { margin: 0; padding-left: 18px; font-size: .84rem; }
+.qa-risks li, .qa-suggestions li { margin: 4px 0; }
+.qa-sev {
+  display: inline-block; font-size: .68rem; font-weight: 700; padding: 1px 6px;
+  border-radius: 4px; margin-right: 5px; text-transform: uppercase;
+}
+.qa-sev.high { background: #fee2e2; color: #b91c1c; }
+.qa-sev.medium { background: #fef3c7; color: #b45309; }
+.qa-sev.low { background: #e5e7eb; color: #374151; }
+:root[data-theme="dark"] .qa-sev.high { background: rgba(239,68,68,.2); color: #fca5a5; }
+:root[data-theme="dark"] .qa-sev.medium { background: rgba(245,158,11,.2); color: #fcd34d; }
+:root[data-theme="dark"] .qa-sev.low { background: rgba(156,163,175,.2); color: #d1d5db; }
+
 /* responsive */
 @media (max-width: 720px) {
   .app { flex-direction: column; }
