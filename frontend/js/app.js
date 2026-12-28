@@ -2630,3 +2630,277 @@ if ("serviceWorker" in navigator) {
   // 초기 배지 동기화
   updateBadges(loadHistory());
 })();
+
+// ============================================================================
+// STRATEGIC UPGRADE: SQLite 워크스페이스 · 원클릭 팩 프리뷰 · 심사 QA 리포트
+// ============================================================================
+(function () {
+  const wsNameInput = $("wsNameInput");
+  const wsSaveBtn = $("wsSaveBtn");
+  const wsSelect = $("wsSelect");
+  const wsLoadBtn = $("wsLoadBtn");
+  const wsDeleteBtn = $("wsDeleteBtn");
+  const wsStatus = $("wsStatus");
+
+  const genPreviewBtn = $("genPreviewBtn");
+  const runQaBtn = $("runQaBtn");
+  const actionStatus = $("studioActionStatus");
+  const previewPanel = $("packPreviewPanel");
+  const previewGrid = $("packPreviewGrid");
+  const previewMeta = $("previewMeta");
+  const previewZipBtn = $("previewZipBtn");
+
+  const qaPanel = $("qaReportPanel");
+  const qaGrade = $("qaGrade");
+  const qaScore = $("qaScore");
+  const qaSummary = $("qaSummary");
+  const qaCategories = $("qaCategories");
+  const qaRisksWrap = $("qaRisksWrap");
+  const qaRisks = $("qaRisks");
+  const qaSuggestions = $("qaSuggestions");
+
+  let activeWorkspaceId = "";
+  let latestQaSnapshot = null;
+  let previewJobId = "";
+  let previewBgMode = "checker";
+
+  async function refreshWorkspaces(selectId = "") {
+    if (!wsSelect) return;
+    try {
+      const res = await fetch("/api/workspaces");
+      if (!res.ok) return;
+      const data = await res.json();
+      const items = data.items || [];
+      wsSelect.innerHTML = '<option value="">저장된 워크스페이스 선택…</option>';
+      items.forEach((ws) => {
+        const opt = document.createElement("option");
+        opt.value = ws.id;
+        const qaTag = ws.latest_qa_grade ? ` · QA ${ws.latest_qa_grade}(${ws.latest_qa_score})` : "";
+        opt.textContent = `${ws.name} (${ws.platform}, ${ws.slot_count}컷${qaTag})`;
+        wsSelect.appendChild(opt);
+      });
+      if (selectId) wsSelect.value = selectId;
+    } catch { /* 오프라인/초기 로드 실패 무시 */ }
+  }
+
+  function currentCharacterObj() {
+    if ($("charJson") && $("charJson").value.trim()) {
+      try { return JSON.parse($("charJson").value); } catch { /* fall through */ }
+    }
+    return (CS.pack && CS.pack.character) || {};
+  }
+
+  function currentSlotList() {
+    if (CS.pack && Array.isArray(CS.pack.prompts) && CS.pack.prompts.length) {
+      return CS.pack.prompts;
+    }
+    const raw = $("situations") ? $("situations").value : "";
+    return raw.split("\n").map((s) => s.trim()).filter(Boolean).map((line, i) => ({
+      id: i + 1,
+      expression: line,
+      message: "",
+      prompt_text: "",
+    }));
+  }
+
+  async function saveWorkspace() {
+    if (!wsSaveBtn) return;
+    const platform = (CS.pack && CS.pack.platform) || createPlatform();
+    const character = currentCharacterObj();
+    const slots = currentSlotList();
+    const name = (wsNameInput && wsNameInput.value.trim()) ||
+      (character.name ? `${character.name} (${platform})` : `이모티콘 프로젝트 (${platform})`);
+
+    wsSaveBtn.disabled = true;
+    setStatus(wsStatus, "워크스페이스 저장 중…");
+    try {
+      const payload = {
+        id: activeWorkspaceId || undefined,
+        name,
+        platform,
+        style: CS.style || "",
+        props: [...(CS.props || [])],
+        character,
+        slots,
+        qa_snapshot: latestQaSnapshot || undefined,
+      };
+      const saved = await postJSON("/api/workspaces", payload, "워크스페이스 저장 실패");
+      activeWorkspaceId = saved.id;
+      if (wsNameInput) wsNameInput.value = saved.name;
+      await refreshWorkspaces(saved.id);
+      setStatus(wsStatus, `✅ "${saved.name}" 저장 완료 (슬롯 ${(saved.slots || []).length}개)`, "ok");
+    } catch (e) {
+      setStatus(wsStatus, "⚠️ " + e.message, "err");
+    } finally {
+      wsSaveBtn.disabled = false;
+    }
+  }
+
+  async function loadWorkspace() {
+    const id = wsSelect ? wsSelect.value : "";
+    if (!id) { setStatus(wsStatus, "불러올 워크스페이스를 선택하세요.", "err"); return; }
+    setStatus(wsStatus, "워크스페이스 불러오는 중…");
+    try {
+      const res = await fetch(`/api/workspaces/${encodeURIComponent(id)}`);
+      const ws = await res.json();
+      if (!res.ok) throw new Error(ws.detail || "불러오기 실패");
+
+      activeWorkspaceId = ws.id;
+      if (wsNameInput) wsNameInput.value = ws.name || "";
+      const radio = document.querySelector(`input[name="platform"][value="${ws.platform}"]`);
+      if (radio) radio.checked = true;
+      CS.style = ws.style || "";
+      CS.props = Array.isArray(ws.props) ? [...ws.props] : [];
+      CS.pack = {
+        platform: ws.platform,
+        count: (ws.slots || []).length || 24,
+        character: ws.character || {},
+        spec_sheet: { platform: ws.platform, count: (ws.slots || []).length },
+        reference_prompt: "",
+        prompts: ws.slots || [],
+      };
+
+      $("c-step2").classList.remove("hidden");
+      $("charJson").value = JSON.stringify(ws.character || {}, null, 2);
+      $("sitNeed").textContent = String(CS.pack.count);
+      $("situations").value = (ws.slots || []).map((s) => (s.message ? `${s.expression} "${s.message}"` : s.expression)).join("\n");
+      updateSitCount();
+      renderPrompts(ws.slots || []);
+      if (ws.latest_qa) {
+        latestQaSnapshot = ws.latest_qa;
+      }
+      setStatus(wsStatus, `✅ "${ws.name}" 불러오기 완료`, "ok");
+      $("c-step2").scrollIntoView({ behavior: "smooth" });
+    } catch (e) {
+      setStatus(wsStatus, "⚠️ " + e.message, "err");
+    }
+  }
+
+  async function deleteWorkspace() {
+    const id = wsSelect ? wsSelect.value : "";
+    if (!id) { setStatus(wsStatus, "삭제할 워크스페이스를 선택하세요.", "err"); return; }
+    try {
+      const res = await fetch(`/api/workspaces/${encodeURIComponent(id)}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "삭제 실패");
+      if (activeWorkspaceId === id) activeWorkspaceId = "";
+      await refreshWorkspaces();
+      setStatus(wsStatus, "🗑️ 워크스페이스를 삭제했습니다.", "ok");
+    } catch (e) {
+      setStatus(wsStatus, "⚠️ " + e.message, "err");
+    }
+  }
+
+  async function runPackPreview() {
+    if (!genPreviewBtn) return;
+    const platform = (CS.pack && CS.pack.platform) || createPlatform();
+    const character = currentCharacterObj();
+    const prompts = currentSlotList();
+    genPreviewBtn.disabled = true;
+    setStatus(actionStatus, "원클릭 팩 프리뷰 생성 중…");
+    try {
+      const data = await postJSON("/api/generate-pack-preview", {
+        platform,
+        character,
+        prompts,
+        limit: Math.min(8, Math.max(1, prompts.length || 8)),
+        workspace_id: activeWorkspaceId || undefined,
+      }, "프리뷰 생성 실패");
+
+      previewJobId = data.job_id || "";
+      if (previewMeta) {
+        previewMeta.textContent = `${data.provider} · ${data.width}×${data.height}px · ${data.count}/${data.total_slots}장`;
+      }
+      if (previewGrid) {
+        previewGrid.innerHTML = "";
+        renderCells(previewGrid, data.items || [], previewBgMode);
+      }
+      if (previewZipBtn) previewZipBtn.hidden = !previewJobId;
+      if (previewPanel) previewPanel.classList.remove("hidden");
+      setStatus(actionStatus, `✅ ${data.count}장 프리뷰 PNG 생성 완료!`, "ok");
+    } catch (e) {
+      setStatus(actionStatus, "⚠️ " + e.message, "err");
+    } finally {
+      genPreviewBtn.disabled = false;
+    }
+  }
+
+  function renderQaReport(report) {
+    if (!qaPanel) return;
+    qaPanel.classList.remove("hidden");
+    if (qaGrade) {
+      qaGrade.textContent = report.grade || "-";
+      qaGrade.className = "qa-grade grade-" + (report.grade || "C");
+    }
+    if (qaScore) qaScore.textContent = String(report.score ?? 0);
+    if (qaSummary) qaSummary.textContent = report.summary || "";
+
+    if (qaCategories) {
+      qaCategories.innerHTML = (report.categories || []).map((c) => {
+        const pct = c.max_score ? Math.round((c.score / c.max_score) * 100) : 0;
+        return (
+          `<div class="qa-cat">` +
+            `<div class="qa-cat-top"><span>${esc(c.label)}</span><span>${c.score}/${c.max_score}</span></div>` +
+            `<div class="qa-bar"><i class="${esc(c.status)}" style="width:${pct}%"></i></div>` +
+            `<div class="qa-cat-detail">${esc(c.detail)}</div>` +
+          `</div>`
+        );
+      }).join("");
+    }
+
+    const risks = report.risks || [];
+    if (qaRisksWrap && qaRisks) {
+      qaRisksWrap.hidden = !risks.length;
+      qaRisks.innerHTML = risks.map((r) => (
+        `<li><span class="qa-sev ${esc(r.severity)}">${esc(r.severity)}</span>` +
+        `<b>${esc(r.title)}</b> — ${esc(r.detail)}</li>`
+      )).join("");
+    }
+
+    if (qaSuggestions) {
+      qaSuggestions.innerHTML = (report.suggestions || []).map((s) => `<li>${esc(s)}</li>`).join("");
+    }
+  }
+
+  async function runQaReview() {
+    if (!runQaBtn) return;
+    const platform = (CS.pack && CS.pack.platform) || createPlatform();
+    const prompts = currentSlotList();
+    runQaBtn.disabled = true;
+    setStatus(actionStatus, "심사 반려 리스크 분석 중…");
+    try {
+      const report = await postJSON("/api/qa-review", {
+        platform,
+        prompts,
+        workspace_id: activeWorkspaceId || undefined,
+      }, "QA 리포트 생성 실패");
+      latestQaSnapshot = {
+        platform: report.platform,
+        score: report.score,
+        grade: report.grade,
+        summary: report.summary,
+      };
+      renderQaReport(report);
+      setStatus(actionStatus, `✅ QA 리포트 완료: ${report.score}점 (${report.grade}등급)`, "ok");
+    } catch (e) {
+      setStatus(actionStatus, "⚠️ " + e.message, "err");
+    } finally {
+      runQaBtn.disabled = false;
+    }
+  }
+
+  if (wsSaveBtn) wsSaveBtn.addEventListener("click", saveWorkspace);
+  if (wsLoadBtn) wsLoadBtn.addEventListener("click", loadWorkspace);
+  if (wsDeleteBtn) wsDeleteBtn.addEventListener("click", deleteWorkspace);
+  if (genPreviewBtn) genPreviewBtn.addEventListener("click", runPackPreview);
+  if (runQaBtn) runQaBtn.addEventListener("click", runQaReview);
+  if (previewZipBtn) previewZipBtn.addEventListener("click", () => dlZip(previewJobId));
+  if (previewPanel) {
+    wireBgToggle(previewPanel, (bg) => {
+      previewBgMode = bg;
+      if (previewGrid) applyBg(previewGrid, bg);
+    });
+  }
+
+  refreshWorkspaces();
+})();

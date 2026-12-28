@@ -114,5 +114,6 @@ def client(tmp_path, monkeypatch):
     main_mod._JOBS.clear()
     main_mod._USAGE.clear()
     monkeypatch.setattr(main_mod, "_FEEDBACK_FILE", tmp_path / "feedback.jsonl")
+    monkeypatch.setenv("EMOTICON_WORKSPACE_DB", str(tmp_path / "workspaces.db"))
     monkeypatch.delenv("ADMIN_KEY", raising=False)
     return TestClient(main_mod.app)
