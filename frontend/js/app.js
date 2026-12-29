@@ -2902,5 +2902,225 @@ if ("serviceWorker" in navigator) {
     });
   }
 
+  // ---- Monetization: Credit Balance Pill, Billing Modal, Approval Readiness Report ----
+  const creditPill = $("creditBalancePill");
+  const creditTierBadge = $("creditTierBadge");
+  const creditBalanceText = $("creditBalanceText");
+  const billingModal = $("billingModal");
+  const billingClose = $("billingClose");
+  const couponCodeInput = $("couponCodeInput");
+  const couponRedeemBtn = $("couponRedeemBtn");
+  const billingStatus = $("billingStatus");
+
+  const runApprovalReportBtn = $("runApprovalReportBtn");
+  const runApprovalCardBtn = $("runApprovalCardBtn");
+  const approvalReportBody = $("approvalReportBody");
+  const approvalOverallGrade = $("approvalOverallGrade");
+  const approvalOverallScore = $("approvalOverallScore");
+  const approvalReadinessLabel = $("approvalReadinessLabel");
+  const approvalMatrix = $("approvalMatrix");
+  const approvalChecklist = $("approvalChecklist");
+  const approvalDownloadJsonBtn = $("approvalDownloadJsonBtn");
+  const approvalPrintBtn = $("approvalPrintBtn");
+
+  let latestApprovalReport = null;
+
+  function billingWorkspaceId() {
+    return activeWorkspaceId || "default";
+  }
+
+  function renderCreditPill(account) {
+    if (!account) return;
+    if (creditTierBadge) {
+      const tier = account.plan_tier || "free";
+      creditTierBadge.className = "credit-tier" + (tier === "pro_monthly" ? " tier-pro" : tier === "credit_pack" ? " tier-pack" : "");
+      creditTierBadge.textContent = tier === "pro_monthly" ? "Pro" : tier === "credit_pack" ? "Credit Pack" : "Free";
+    }
+    if (creditBalanceText) {
+      if (account.unlimited) {
+        creditBalanceText.textContent = "24종 풀세트 무제한";
+      } else {
+        const rem = account.free_preview_remaining ?? 3;
+        const lim = account.free_preview_limit ?? 3;
+        creditBalanceText.textContent = `팩 크레딧 ${account.pack_credits ?? 0} · 프리뷰 ${rem}/${lim}`;
+      }
+    }
+  }
+
+  async function refreshBillingAccount() {
+    try {
+      const res = await fetch("/api/billing/plans?workspace_id=" + encodeURIComponent(billingWorkspaceId()));
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.account) renderCreditPill(data.account);
+    } catch {
+      /* ignore network hiccup on initial load */
+    }
+  }
+
+  function openBillingModal() {
+    if (!billingModal) return;
+    billingModal.classList.remove("hidden");
+    refreshBillingAccount();
+  }
+
+  function closeBillingModal() {
+    if (!billingModal) return;
+    billingModal.classList.add("hidden");
+  }
+
+  async function startSandboxCheckout(planId) {
+    setStatus(billingStatus, "샌드박스 결제 주문 생성 중…");
+    try {
+      const order = await postJSON("/api/billing/checkout", {
+        workspace_id: billingWorkspaceId(),
+        plan_id: planId,
+        provider: "toss_payments",
+      }, "주문 생성 실패");
+      setStatus(
+        billingStatus,
+        `✅ [${order.mode.toUpperCase()}] 주문번호 ${order.order_id} (${Number(order.amount_krw).toLocaleString()}원) — ${order.message}`,
+        "ok"
+      );
+    } catch (e) {
+      setStatus(billingStatus, "⚠️ " + e.message, "err");
+    }
+  }
+
+  async function redeemDemoCoupon() {
+    const code = (couponCodeInput ? couponCodeInput.value : "").trim();
+    if (!code) {
+      setStatus(billingStatus, "⚠️ 쿠폰 코드를 입력해주세요. (예: EMOTICON2026)", "err");
+      return;
+    }
+    if (couponRedeemBtn) couponRedeemBtn.disabled = true;
+    setStatus(billingStatus, "쿠폰 적용 중…");
+    try {
+      const res = await postJSON("/api/billing/redeem", {
+        workspace_id: billingWorkspaceId(),
+        code,
+      }, "쿠폰 적용 실패");
+      if (res.account) renderCreditPill(res.account);
+      if (couponCodeInput) couponCodeInput.value = "";
+      setStatus(billingStatus, `🎉 ${res.message}`, "ok");
+    } catch (e) {
+      setStatus(billingStatus, "⚠️ " + e.message, "err");
+    } finally {
+      if (couponRedeemBtn) couponRedeemBtn.disabled = false;
+    }
+  }
+
+  function renderApprovalReport(report) {
+    latestApprovalReport = report;
+    if (approvalReportBody) approvalReportBody.classList.remove("hidden");
+    if (approvalDownloadJsonBtn) approvalDownloadJsonBtn.hidden = false;
+    if (approvalPrintBtn) approvalPrintBtn.hidden = false;
+
+    if (approvalOverallGrade) {
+      approvalOverallGrade.textContent = report.overall_grade || "-";
+      approvalOverallGrade.className = "qa-grade grade-" + (report.overall_grade || "C");
+    }
+    if (approvalOverallScore) {
+      approvalOverallScore.textContent = String(report.overall_score ?? 0);
+    }
+    if (approvalReadinessLabel) {
+      approvalReadinessLabel.textContent = report.readiness_label || "";
+      approvalReadinessLabel.className = "approval-status-badge status-" + (report.readiness_status || "warn");
+    }
+
+    const statusKo = { pass: "통과", warn: "주의", fail: "반려위험" };
+    if (approvalMatrix) {
+      approvalMatrix.innerHTML = (report.platforms || []).map((p) => {
+        const checksHtml = (p.checks || []).map((c) => (
+          `<li><span>${esc(c.label)}</span><span class="chk-pill ${esc(c.status)}">${statusKo[c.status] || esc(c.status)}</span></li>`
+        )).join("");
+        return (
+          `<div class="approval-plat">` +
+            `<div class="approval-plat-head">` +
+              `<span class="approval-plat-name">${esc(p.name)}</span>` +
+              `<span class="chk-pill ${esc(p.status)}">${p.score}점 · ${esc(p.grade)}</span>` +
+            `</div>` +
+            `<div class="approval-plat-spec">${esc(p.spec_summary.canvas)} · 권장 ${p.expected_count}컷</div>` +
+            `<ul class="approval-checks">${checksHtml}</ul>` +
+          `</div>`
+        );
+      }).join("");
+    }
+
+    if (approvalChecklist) {
+      approvalChecklist.innerHTML = (report.fix_checklist || []).map((item) => (
+        `<li><span class="qa-sev ${esc(item.priority)}">${esc(item.priority)}</span>` +
+        `<b>${esc(item.title)}</b> (${esc((item.platforms || []).join(", "))}) — ${esc(item.action)}</li>`
+      )).join("");
+    }
+  }
+
+  async function runApprovalReadinessReport() {
+    const platform = (CS.pack && CS.pack.platform) || createPlatform();
+    const prompts = currentSlotList();
+    const character = currentCharacterObj();
+    if (runApprovalReportBtn) runApprovalReportBtn.disabled = true;
+    if (runApprovalCardBtn) runApprovalCardBtn.disabled = true;
+    setStatus(actionStatus, "카카오톡 · LINE · 네이버 OGQ 심사 통과 리포트 생성 중…");
+    try {
+      const report = await postJSON("/api/qa/approval-report", {
+        primary_platform: platform,
+        prompts,
+        character,
+        workspace_id: activeWorkspaceId || undefined,
+      }, "심사 통과 리포트 생성 실패");
+      renderApprovalReport(report);
+      setStatus(actionStatus, `🏆 3대 플랫폼 심사 통과 리포트 완료: ${report.overall_score}점 (${report.overall_grade}등급)`, "ok");
+    } catch (e) {
+      setStatus(actionStatus, "⚠️ " + e.message, "err");
+    } finally {
+      if (runApprovalReportBtn) runApprovalReportBtn.disabled = false;
+      if (runApprovalCardBtn) runApprovalCardBtn.disabled = false;
+    }
+  }
+
+  if (creditPill) creditPill.addEventListener("click", openBillingModal);
+  if (billingClose) billingClose.addEventListener("click", closeBillingModal);
+  if (billingModal) {
+    billingModal.addEventListener("click", (e) => {
+      if (e.target === billingModal) closeBillingModal();
+    });
+    billingModal.querySelectorAll("[data-checkout-plan]").forEach((btn) => {
+      btn.addEventListener("click", () => startSandboxCheckout(btn.getAttribute("data-checkout-plan")));
+    });
+  }
+  if (couponRedeemBtn) couponRedeemBtn.addEventListener("click", redeemDemoCoupon);
+  if (runApprovalReportBtn) runApprovalReportBtn.addEventListener("click", runApprovalReadinessReport);
+  if (runApprovalCardBtn) runApprovalCardBtn.addEventListener("click", runApprovalReadinessReport);
+  if (approvalDownloadJsonBtn) {
+    approvalDownloadJsonBtn.addEventListener("click", () => {
+      if (!latestApprovalReport) return;
+      const blob = new Blob([JSON.stringify(latestApprovalReport, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `approval_readiness_report_${latestApprovalReport.overall_score}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+  }
+  if (approvalPrintBtn) {
+    approvalPrintBtn.addEventListener("click", () => {
+      if (!latestApprovalReport) return;
+      const win = window.open("", "_blank", "width=760,height=680");
+      if (!win) return;
+      win.document.write(
+        "<!doctype html><html lang='ko'><head><meta charset='utf-8'><title>심사 통과 리포트</title>" +
+        "<style>body{font-family:system-ui,-apple-system,sans-serif;padding:28px;line-height:1.6;white-space:pre-wrap}</style>" +
+        "</head><body>" + esc(latestApprovalReport.printable_summary || "") + "</body></html>"
+      );
+      win.document.close();
+      win.print();
+    });
+  }
+
   refreshWorkspaces();
+  refreshBillingAccount();
 })();

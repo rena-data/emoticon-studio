@@ -64,6 +64,18 @@
 
   <!-- WORKSPACE -->
   <main class="workspace" id="main">
+    <!-- 상단 크레딧 잔액 헤더 바 -->
+    <header class="studio-topbar" aria-label="크레딧 잔액 및 요금제">
+      <div class="studio-topbar-meta">
+        <span class="studio-badge">FREEMIUM</span>
+        <span class="topbar-hint">무료 프리뷰 3컷 · 24종 풀세트 1팩 크레딧</span>
+      </div>
+      <button type="button" class="credit-pill" id="creditBalancePill" aria-haspopup="dialog" aria-controls="billingModal">
+        <span class="credit-tier" id="creditTierBadge">Free</span>
+        <span class="credit-bal" id="creditBalanceText">팩 크레딧 0 · 프리뷰 3/3</span>
+        <span class="credit-cta">충전 · Pro</span>
+      </button>
+    </header>
 
     <!-- ===== HOME (소개·공지·FAQ) ===== -->
     <section id="view-home" class="view">
@@ -240,6 +252,7 @@
           <div class="prompt-actions" id="promptActions" hidden>
             <button class="btn primary" id="genPreviewBtn">✨ 원클릭 팩 프리뷰 생성</button>
             <button class="btn" id="runQaBtn">🛡️ 심사 반려 사전 QA 리포트</button>
+            <button class="btn" id="runApprovalReportBtn">🏆 심사 통과 리포트 생성</button>
             <button class="btn" id="copyAllBtn">📋 전체 복사</button>
             <button class="btn" id="downloadTxtBtn">⬇️ .txt 저장</button>
           </div>
@@ -285,6 +298,36 @@
             <div class="qa-section">
               <h5>💡 개선 제안</h5>
               <ul class="qa-suggestions" id="qaSuggestions"></ul>
+            </div>
+          </div>
+
+          <!-- 카카오톡 · LINE · OGQ 심사 통과 리포트 카드 -->
+          <div class="studio-panel approval-card" id="approvalReportCard">
+            <div class="studio-panel-head">
+              <div>
+                <span class="studio-badge">KAKAO · LINE · OGQ</span>
+                <h4>🏆 3대 플랫폼 심사 통과 리포트</h4>
+                <p class="approval-sub">카카오톡·LINE·네이버 OGQ 심사 기준을 한 번에 점검하고 수정 체크리스트와 JSON 리포트를 생성합니다.</p>
+              </div>
+              <div class="studio-panel-tools">
+                <button type="button" class="btn primary sm" id="runApprovalCardBtn">🏆 심사 통과 리포트 생성</button>
+                <button type="button" class="btn sm" id="approvalDownloadJsonBtn" hidden>⬇️ JSON 저장</button>
+                <button type="button" class="btn sm" id="approvalPrintBtn" hidden>🖨️ 요약 인쇄</button>
+              </div>
+            </div>
+            <div class="approval-body hidden" id="approvalReportBody">
+              <div class="approval-overview">
+                <div class="qa-score-pill">
+                  <span class="qa-grade" id="approvalOverallGrade">-</span>
+                  <span class="qa-score-num"><b id="approvalOverallScore">0</b>/100</span>
+                </div>
+                <span class="approval-status-badge" id="approvalReadinessLabel">분석 대기</span>
+              </div>
+              <div class="approval-matrix" id="approvalMatrix"></div>
+              <div class="qa-section">
+                <h5>✅ 우선 수정 체크리스트</h5>
+                <ul class="qa-risks" id="approvalChecklist"></ul>
+              </div>
             </div>
           </div>
 
@@ -1168,6 +1211,70 @@
     </div>
     <div class="mywork-toast hidden" id="myWorkToast" role="status" aria-live="polite"></div>
     <div class="mywork-list" id="myWorkList"></div>
+  </div>
+</div>
+
+<!-- 업그레이드 · 크레딧팩 모달 -->
+<div class="billing-overlay hidden" id="billingModal" role="dialog" aria-modal="true" aria-labelledby="billingModalTitle">
+  <div class="billing-box">
+    <div class="billing-head">
+      <div>
+        <span class="studio-badge">BILLING · SANDBOX READY</span>
+        <h3 id="billingModalTitle">💳 크레딧팩 · 크리에이터 Pro</h3>
+        <p class="billing-sub">무료 프리뷰 3컷은 누구나 무료입니다. 24종 풀세트 내보내기에는 1팩 크레딧 또는 Pro 패스가 적용됩니다.</p>
+      </div>
+      <button type="button" class="mywork-close" id="billingClose" aria-label="닫기">×</button>
+    </div>
+
+    <div class="billing-cards" id="billingPlanCards">
+      <div class="plan-card" data-plan="free">
+        <div class="plan-top"><span class="plan-badge">무료 시작</span><h4>Free</h4></div>
+        <div class="plan-price">₩0</div>
+        <p class="plan-desc">무료 프리뷰 3컷 생성 · 프롬프트 팩 · 기본 사전 QA</p>
+        <ul class="plan-feats">
+          <li>무료 프리뷰 3컷 생성 및 다운로드</li>
+          <li>10개 플랫폼 프롬프트 팩 생성</li>
+          <li>심사 반려 사전 QA 기본 진단</li>
+        </ul>
+        <button type="button" class="btn" disabled>현재 기본 플랜</button>
+      </div>
+
+      <div class="plan-card featured" data-plan="credit_pack">
+        <div class="plan-top"><span class="plan-badge accent">인기 · 1팩</span><h4>24종 풀세트 크레딧팩</h4></div>
+        <div class="plan-price">₩5,900 <small>/ 1팩</small></div>
+        <p class="plan-desc">24종 풀세트 내보내기 1팩 크레딧 · 유효기간 없음</p>
+        <ul class="plan-feats">
+          <li>24종 풀세트 규격 PNG ZIP 내보내기 1팩</li>
+          <li>카카오톡 · LINE · OGQ 심사 통과 리포트</li>
+          <li>크레딧 유효기간 무제한 보관</li>
+        </ul>
+        <button type="button" class="btn primary" data-checkout-plan="credit_pack">₩5,900 크레딧팩 주문 (샌드박스)</button>
+      </div>
+
+      <div class="plan-card" data-plan="pro_monthly">
+        <div class="plan-top"><span class="plan-badge">무제한</span><h4>크리에이터 Pro</h4></div>
+        <div class="plan-price">₩14,900 <small>/ 월</small></div>
+        <p class="plan-desc">월 무제한 24종 풀세트 내보내기 · 3대 플랫폼 심사 리포트</p>
+        <ul class="plan-feats">
+          <li>24종 풀세트 내보내기 월 무제한</li>
+          <li>3대 플랫폼 심사 통과 리포트 무제한</li>
+          <li>언제든 해지 가능한 월간 패스</li>
+        </ul>
+        <button type="button" class="btn" data-checkout-plan="pro_monthly">₩14,900 Pro 시작 (샌드박스)</button>
+      </div>
+    </div>
+
+    <div class="coupon-box">
+      <div class="coupon-head">
+        <strong>🎟️ 데모 쿠폰 코드로 ₩0 체험하기</strong>
+        <span class="hint"><code>EMOTICON2026</code> 입력 시 워크스페이스당 1회 +2팩 크레딧 즉시 지급</span>
+      </div>
+      <div class="coupon-row">
+        <input type="text" id="couponCodeInput" placeholder="쿠폰 코드 입력 (예: EMOTICON2026)" autocomplete="off" />
+        <button type="button" class="btn primary" id="couponRedeemBtn">쿠폰 적용</button>
+      </div>
+      <p class="status" id="billingStatus" role="status" aria-live="polite"></p>
+    </div>
   </div>
 </div>
 
