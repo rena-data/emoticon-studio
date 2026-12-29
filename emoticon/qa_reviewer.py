@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
+from datetime import UTC, datetime
 from typing import Any
 
 from .specs import Spec, get_spec
@@ -480,4 +481,187 @@ def review_pack(
             "captioned_ratio": round(captioned_ratio, 3),
             "avg_caption_length": avg_cap_len,
         },
+    }
+
+
+_APPROVAL_TARGETS: tuple[tuple[str, str], ...] = (
+    ("kakao_static", "카카오톡"),
+    ("line_sticker", "LINE"),
+    ("naver_ogq", "네이버 OGQ"),
+)
+
+
+def _status_from_score(score: int) -> str:
+    if score >= 80:
+        return "pass"
+    if score >= 60:
+        return "warn"
+    return "fail"
+
+
+def generate_approval_readiness_report(
+    slots: list[Any],
+    *,
+    primary_platform: str = "kakao_static",
+    image_specs: list[dict[str, Any]] | None = None,
+    character: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """카카오톡 · LINE · 네이버 OGQ 3대 플랫폼 동시 심사 통과 리포트 생성."""
+    target_keys = [k for k, _ in _APPROVAL_TARGETS]
+    primary_key = primary_platform if primary_platform in target_keys else "kakao_static"
+
+    platform_entries: list[dict[str, Any]] = []
+    checklist_map: dict[str, dict[str, Any]] = {}
+    weighted_sum = 0.0
+    weight_total = 0.0
+
+    for plat_key, short_name in _APPROVAL_TARGETS:
+        spec = get_spec(plat_key)
+        rep = review_pack(slots, spec, image_specs=image_specs)
+        plat_status = _status_from_score(rep["score"])
+
+        weight = 0.5 if plat_key == primary_key else 0.25
+        weighted_sum += rep["score"] * weight
+        weight_total += weight
+
+        spec_summary = {
+            "canvas": f"{spec.canvas[0]}×{spec.canvas[1]}px",
+            "expected_count": spec.count,
+            "max_size_kb": (spec.max_bytes // 1024) if spec.max_bytes else None,
+            "dpi": spec.dpi,
+            "main": f"{spec.main[0]}×{spec.main[1]}px" if spec.main else None,
+            "tab": f"{spec.tab[0]}×{spec.tab[1]}px" if spec.tab else None,
+        }
+
+        checks = [
+            {
+                "id": c["id"],
+                "label": c["label"],
+                "status": c["status"],
+                "score": c["score"],
+                "max_score": c["max_score"],
+                "detail": c["detail"],
+            }
+            for c in rep["categories"]
+        ]
+
+        platform_entries.append({
+            "key": plat_key,
+            "name": short_name,
+            "label": spec.label,
+            "is_primary": plat_key == primary_key,
+            "score": rep["score"],
+            "grade": rep["grade"],
+            "status": plat_status,
+            "slot_count": rep["slot_count"],
+            "expected_count": spec.count,
+            "spec_summary": spec_summary,
+            "checks": checks,
+            "risks_count": len(rep["risks"]),
+            "summary": rep["summary"],
+        })
+
+        for risk in rep["risks"]:
+            dedup_key = f"{risk['category']}::{risk['title']}"
+            if dedup_key not in checklist_map:
+                checklist_map[dedup_key] = {
+                    "priority": risk["severity"],
+                    "category": risk["category"],
+                    "title": risk["title"],
+                    "detail": risk["detail"],
+                    "platforms": [short_name],
+                    "slots": list(risk.get("slots") or []),
+                    "action": "",
+                }
+            else:
+                entry = checklist_map[dedup_key]
+                if short_name not in entry["platforms"]:
+                    entry["platforms"].append(short_name)
+                if risk["severity"] == "high":
+                    entry["priority"] = "high"
+
+        for idx, sug in enumerate(rep["suggestions"]):
+            if idx < len(rep["risks"]):
+                r = rep["risks"][idx]
+                dedup_key = f"{r['category']}::{r['title']}"
+                if dedup_key in checklist_map and not checklist_map[dedup_key]["action"]:
+                    checklist_map[dedup_key]["action"] = sug
+
+    # 기본 액션 문구 보정
+    default_actions = {
+        "expression_diversity": "반복 표정을 동적 포즈·소품이 들어간 고유 상황으로 교체하세요.",
+        "emotion_balance": "긍정·부정·리액션·일상 인사 4대 카테고리를 고르게 배치하세요.",
+        "text_legibility": "캡션 문구를 4~6자 이내 짧은 구어체로 압축하고 다크모드 외곽선을 추가하세요.",
+        "duplicate_concepts": "동의어·유사 콘셉트 컷을 정리하고 새로운 대화 상황으로 교체하세요.",
+        "spec_compliance": "제출 플랫폼 권장 개수·캔버스 크기·용량 상한에 맞춰 1클릭 규격 변환을 실행하세요.",
+    }
+    sev_order = {"high": 0, "medium": 1, "low": 2}
+    fix_checklist = []
+    for item in checklist_map.values():
+        if not item["action"]:
+            item["action"] = default_actions.get(item["category"], "심사 가이드에 맞게 해당 항목을 보완하세요.")
+        fix_checklist.append(item)
+    fix_checklist.sort(key=lambda x: (sev_order.get(x["priority"], 3), -len(x["platforms"])))
+
+    if not fix_checklist:
+        fix_checklist.append({
+            "priority": "low",
+            "category": "final_check",
+            "title": "다크모드 가독성 최종 점검",
+            "detail": "3대 플랫폼 핵심 심사 항목에서 중대한 반려 리스크가 감지되지 않았습니다.",
+            "platforms": ["카카오톡", "LINE", "네이버 OGQ"],
+            "slots": [],
+            "action": "검수·미리보기 탭에서 다크 배경 외곽선 시인성만 최종 확인한 뒤 제출하세요.",
+        })
+
+    overall_score = max(0, min(100, round(weighted_sum / weight_total))) if weight_total else 0
+    overall_grade = _grade_from_score(overall_score)
+    readiness_status = _status_from_score(overall_score)
+    readiness_label_map = {
+        "pass": "심사 제출 준비 완료",
+        "warn": "보완 후 제출 권장",
+        "fail": "반려 위험 높음 · 수정 필수",
+    }
+
+    char_name = ""
+    if isinstance(character, dict):
+        char_name = str(character.get("name") or character.get("species_type") or "").strip()
+
+    slot_count = platform_entries[0]["slot_count"] if platform_entries else 0
+    generated_at = datetime.now(UTC).replace(microsecond=0).isoformat()
+
+    status_ko = {"pass": "통과", "warn": "주의", "fail": "반려위험"}
+    lines = [
+        "=== 카카오톡 · LINE · 네이버 OGQ 심사 통과 리포트 ===",
+        f"생성 시각: {generated_at}",
+        f"캐릭터: {char_name or '미지정'} | 총 슬롯: {slot_count}컷",
+        f"종합 점수: {overall_score}/100 ({overall_grade}등급 · {readiness_label_map[readiness_status]})",
+        "",
+        "[플랫폼별 심사 준비도]",
+    ]
+    for p in platform_entries:
+        lines.append(
+            f"- {p['name']} ({p['spec_summary']['canvas']}, 권장 {p['expected_count']}컷): "
+            f"{p['score']}점 ({p['grade']}등급 · {status_ko[p['status']]})"
+        )
+    lines.append("")
+    lines.append("[우선 수정 체크리스트]")
+    for idx, item in enumerate(fix_checklist, start=1):
+        lines.append(
+            f"{idx}. [{item['priority'].upper()}] {item['title']} ({', '.join(item['platforms'])}) — {item['action']}"
+        )
+
+    return {
+        "report_type": "multi_platform_approval_readiness",
+        "generated_at": generated_at,
+        "character_name": char_name,
+        "primary_platform": primary_key,
+        "slot_count": slot_count,
+        "overall_score": overall_score,
+        "overall_grade": overall_grade,
+        "readiness_status": readiness_status,
+        "readiness_label": readiness_label_map[readiness_status],
+        "platforms": platform_entries,
+        "fix_checklist": fix_checklist,
+        "printable_summary": "\n".join(lines),
     }

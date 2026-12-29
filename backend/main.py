@@ -45,8 +45,17 @@ from emoticon.images import (  # noqa: E402
     process_original,
     split_sheet,
 )
+from emoticon.monetization import (  # noqa: E402
+    CouponAlreadyRedeemedError,
+    InsufficientCreditsError,
+    InvalidCouponError,
+    InvalidPlanError,
+    get_credit_ledger_store,
+    get_pricing_catalog,
+    is_live_pg_configured,
+)
 from emoticon.optimizer import optimize_for_platform  # noqa: E402
-from emoticon.qa_reviewer import review_pack  # noqa: E402
+from emoticon.qa_reviewer import generate_approval_readiness_report, review_pack  # noqa: E402
 from emoticon.specs import PLATFORMS, get_spec  # noqa: E402
 from emoticon.toon import MAX_PANELS, storyboard  # noqa: E402
 from emoticon.validator import validate_pack  # noqa: E402
@@ -907,6 +916,128 @@ async def generate_pack_preview_ep(request: Request, data: dict):
         )
 
     return result
+
+
+# --- 8) 수익화 · 크레딧 원장 · 샌드박스 결제 · 3대 플랫폼 심사 통과 리포트 ---
+@app.get("/api/billing/plans")
+async def billing_plans_ep(workspace_id: str = "default"):
+    """요금제 카탈로그(Free / 24종 크레딧팩 / 크리에이터 Pro)와 워크스페이스 크레딧 잔액 반환."""
+    store = get_credit_ledger_store()
+    account = await asyncio.to_thread(store.get_account, workspace_id)
+    pg_live = is_live_pg_configured("toss_payments") or is_live_pg_configured("portone")
+    return {
+        "plans": get_pricing_catalog(),
+        "account": account,
+        "pg_mode": "live" if pg_live else "sandbox",
+        "demo_coupon_hint": "EMOTICON2026",
+    }
+
+
+@app.post("/api/billing/checkout")
+async def billing_checkout_ep(request: Request, data: dict):
+    """PG 연동 준비(Toss Payments / PortOne) 주문 생성 (키 미설정 시 안전한 샌드박스 모드)."""
+    _rate_limit(request, "billing_checkout", max_requests=30)
+    if not isinstance(data, dict):
+        raise HTTPException(400, "유효한 JSON 객체가 필요합니다.")
+    workspace_id = data.get("workspace_id")
+    plan_id = str(data.get("plan_id") or "").strip()
+    provider = str(data.get("provider") or "toss_payments").strip()
+    store = get_credit_ledger_store()
+    try:
+        order = await asyncio.to_thread(
+            store.create_checkout_order,
+            workspace_id,
+            plan_id,
+            provider=provider,
+        )
+    except InvalidPlanError as e:
+        raise HTTPException(400, str(e)) from e
+    return order
+
+
+@app.post("/api/billing/redeem")
+async def billing_redeem_ep(request: Request, data: dict):
+    """체험용 데모 쿠폰(EMOTICON2026) 적용 — 워크스페이스당 1회 +2팩 크레딧 ₩0 지급."""
+    _rate_limit(request, "billing_redeem", max_requests=20)
+    if not isinstance(data, dict):
+        raise HTTPException(400, "유효한 JSON 객체가 필요합니다.")
+    workspace_id = data.get("workspace_id")
+    code = str(data.get("code") or "").strip()
+    if not code:
+        raise HTTPException(400, "쿠폰 코드를 입력해주세요.")
+    store = get_credit_ledger_store()
+    try:
+        return await asyncio.to_thread(store.redeem_coupon, workspace_id, code)
+    except InvalidCouponError as e:
+        raise HTTPException(400, str(e)) from e
+    except CouponAlreadyRedeemedError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@app.post("/api/billing/consume")
+async def billing_consume_ep(request: Request, data: dict):
+    """24종 풀세트 내보내기 크레딧 차감 또는 무료 프리뷰 쿼터 확인."""
+    _rate_limit(request, "billing_consume", max_requests=60)
+    if not isinstance(data, dict):
+        raise HTTPException(400, "유효한 JSON 객체가 필요합니다.")
+    workspace_id = data.get("workspace_id")
+    reason = str(data.get("reason") or "24종 풀세트 내보내기").strip()[:120]
+    reference_id = str(data.get("reference_id") or "").strip()[:80]
+    store = get_credit_ledger_store()
+    try:
+        account = await asyncio.to_thread(
+            store.deduct_pack_credit,
+            workspace_id,
+            reason=reason,
+            reference_id=reference_id,
+        )
+    except InsufficientCreditsError as e:
+        raise HTTPException(402, str(e)) from e
+    return {"ok": True, "account": account}
+
+
+@app.post("/api/qa/approval-report")
+async def qa_approval_report_ep(request: Request, data: dict):
+    """카카오톡 · LINE · 네이버 OGQ 3대 플랫폼 동시 심사 통과 리포트 생성."""
+    _rate_limit(request, "qa_approval_report", max_requests=60)
+    if not isinstance(data, dict):
+        raise HTTPException(400, "유효한 JSON 객체가 필요합니다.")
+    slots = data.get("prompts")
+    if slots is None:
+        slots = data.get("slots")
+    if slots is None:
+        slots = data.get("situations")
+    if not isinstance(slots, list):
+        raise HTTPException(400, "prompts(또는 slots/situations) 목록이 필요합니다.")
+
+    primary_platform = str(data.get("primary_platform") or data.get("platform") or "kakao_static").strip()
+    image_specs = data.get("image_specs")
+    if image_specs is not None and not isinstance(image_specs, list):
+        raise HTTPException(400, "image_specs 는 목록이어야 합니다.")
+    character = data.get("character") if isinstance(data.get("character"), dict) else None
+
+    report = await asyncio.to_thread(
+        generate_approval_readiness_report,
+        slots,
+        primary_platform=primary_platform,
+        image_specs=image_specs,
+        character=character,
+    )
+
+    workspace_id = data.get("workspace_id")
+    if isinstance(workspace_id, str) and workspace_id.strip():
+        store = get_workspace_store()
+        await asyncio.to_thread(
+            store.append_qa_snapshot,
+            workspace_id.strip(),
+            {
+                "platform": report["primary_platform"],
+                "score": report["overall_score"],
+                "grade": report["overall_grade"],
+                "summary": f"[3대 플랫폼 심사 리포트] {report['readiness_label']}",
+            },
+        )
+    return report
 
 
 def _spec_or_400(platform: str):
